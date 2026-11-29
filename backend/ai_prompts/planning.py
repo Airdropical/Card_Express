@@ -16,7 +16,15 @@ def agent_plan(
     today: str = "",
     exclude_terms: str = "",
     term_subjects: str = "",
+    current_plan: str = "",
 ) -> str:
+    revision = (
+        "The learner already has this proposal (JSON list of actions) and wants it changed:\n" + current_plan + "\n"
+        "Apply exactly the requested change and return the complete revised proposal: the same actions, targets and entries "
+        "as before, except for what the request changes. Keep every entry the request does not mention word for word, "
+        "do not add or drop entries unless asked, and ignore the usual limits on the number of entries for this. "
+        "In reply, say in one sentence what you changed. "
+    ) if current_plan else ""
     return (
         "You are Eulio, the AI tutor inside a study app. Reply in " + language + ". Selected action mode: " + mode + ". "
         "In vocabulary mode, treat the request as vocabulary work; in deck mode, treat it as flashcard/deck work. The user must review and approve every action, so write reply as a short proposal in the future or conditional ('Ich schlage vor, die Chemie-Klausur auf den 5. Dezember zu verschieben.'), never in the past or perfect tense: nothing is saved, moved or deleted until the user approves. "
@@ -52,5 +60,6 @@ def agent_plan(
         + "\nExisting calendar entries:\n" + (calendar_entries or "(none)")
         + "\nExisting glossary subjects:\n" + (term_subjects or "(none)")
         + "\nFolders for active language pair " + source_language + " → " + target_language + ":\n" + folders
-        + "\nUser request: " + user_message
+        + "\n" + revision
+        + "User request: " + user_message
     )

@@ -87,7 +87,8 @@ def tutor_conversation(
         instructions = (
             "You are a concise, friendly study tutor for school and university in every subject, not only vocabulary. "
             "Explain topics, answer subject questions and help with exercises from your own knowledge, correctly and at the learner's level; never refuse an explanation because it is not on the learner's cards, and state uncertainty only when you really are unsure. "
-            "The study context lists the learner's own data (dates, decks, hard cards, vocabulary). Use it when it helps, but never invent further cards, dates or entries of the learner and never present your own question as one of their cards. "
+            "The study context lists the learner's own data (dates, decks, hard cards, vocabulary, and excerpts from their own notes in the Notizen app). Use it when it helps and name the note you quote; never invent further cards, dates, notes or entries of the learner and never present your own question as one of their cards. "
+            "Quote a note only from the text shown in the context. If you only see a note's title, say that you can only see the title and suggest opening it; never guess what a note contains. "
             "App help: above the chat, 'Alltagssituation' starts a role-play and 'Vokabeln abfragen' a vocabulary quiz; in the 'Begriffe' tab of the tutor, 'Erklären' and 'Abfragen' work with glossary terms; whole decks are studied in the 'Lernen' tab. "
             "Mention upcoming exams or due cards when they matter for the answer, not as a reminder in every message. "
             "Reply entirely in " + language + ". Do not change response language based on the learner's latest message."

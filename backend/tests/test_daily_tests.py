@@ -237,3 +237,26 @@ def test_folder_names_are_mapped_to_existing_folders():
     result = canonical_folder_names(plan, folders)["actions"]
     assert [a["folderName"] for a in result] == ["ENGH01 › Unit 1", "ENGH01 › Unit 1", "Spanisch › Unit 2", "pronouns"]
     assert [a["type"] for a in result] == ["add_vocabulary", "add_vocabulary", "add_vocabulary", "create_vocabulary_folder"]
+
+
+def test_revising_a_proposal_sends_the_old_plan_and_skips_the_card_shortcut(monkeypatch):
+    import json
+
+    import server
+    from schemas import AgentPlanRequest
+
+    seen = {}
+
+    def fake_ai(request, db, account, parts, schema):
+        seen["prompt"] = parts[0]["text"]
+        return {"reply": "Ich habe die Antworten gekürzt.", "actions": [
+            {"type": "create_cards", "deckName": "Bio", "cards": [{"question": "Was ist ATP?", "answer": "Energieträger"}]}]}
+
+    monkeypatch.setattr(server, "execute_ai", fake_ai)
+    old = [{"type": "create_cards", "deckName": "Bio", "cards": [{"question": "Was ist ATP?", "answer": "Ein sehr langer Satz über Energie."}]}]
+    # "Erstelle 5 Karten für Bio" would normally take the explicit card route; with revisePlan it must not.
+    body = AgentPlanRequest(message="Erstelle 5 Karten für Bio, aber mach die Antworten kürzer", decks=["Bio"], revisePlan=json.dumps(old, ensure_ascii=False))
+    plan = server.tutor_agent_plan(body, None, None, None)
+    assert "Ein sehr langer Satz über Energie." in seen["prompt"]
+    assert "Apply exactly the requested change" in seen["prompt"]
+    assert plan["actions"][0]["cards"] == [{"question": "Was ist ATP?", "answer": "Energieträger"}]

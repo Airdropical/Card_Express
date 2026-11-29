@@ -44,6 +44,7 @@ class FolderIn(BaseModel):
 
     id: UUID
     name: str = Field(default="", max_length=200)
+    parentID: Optional[UUID] = None
     createdAt: datetime
 
 
@@ -125,6 +126,8 @@ def apply_changes(db: Session, account: Account, body: NotesSyncRequest, now: da
             row = SyncedNoteFolder(account_id=account.id, id=item.id)
             db.add(row)
         row.name = item.name
+        # Ein Ordner kann nicht in sich selbst liegen.
+        row.parent_id = item.parentID if item.parentID != item.id else None
         row.created_at = _aware(item.createdAt)
         row.removed = False
         row.changed_at = now
@@ -135,6 +138,7 @@ def apply_changes(db: Session, account: Account, body: NotesSyncRequest, now: da
             db.add(row)
         row.removed = True
         row.name = ""
+        row.parent_id = None
         row.changed_at = now
 
 
@@ -162,7 +166,8 @@ def changes_since(db: Session, account: Account, since: Optional[datetime]) -> d
         ],
         "folders": [
             {"id": str(row.id), "removed": True} if row.removed else
-            {"id": str(row.id), "name": row.name, "createdAt": _stamp(row.created_at)}
+            {"id": str(row.id), "name": row.name, "createdAt": _stamp(row.created_at),
+             "parentID": str(row.parent_id) if row.parent_id else None}
             for row in folder_rows
         ],
     }

@@ -562,7 +562,8 @@ def explicit_card_request(body: AgentPlanRequest, language: str) -> Optional[tup
 def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account = Depends(current_account), db: Session = Depends(get_db)):
     language = language_name(body.language)
     attached = attachment_parts(body)
-    explicit = explicit_card_request(body, language)
+    # Beim Anpassen eines Vorschlags gilt immer der allgemeine Planer: Er bekommt den bisherigen Vorschlag mit.
+    explicit = None if body.revisePlan else explicit_card_request(body, language)
     if explicit:
         route, prompt, count, action, path = explicit
         print(f"[TutorAgent][plan] route={route} cards={count} attachment={bool(attached)}", flush=True)
@@ -570,14 +571,15 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
         action["cards"] = exact_cards(result, count)
         return {"reply": preview_reply(language, path, count), "actions": [action]}
 
-    requested_count = requested_flashcard_count(body.message)
+    requested_count = None if body.revisePlan else requested_flashcard_count(body.message)
     print(f"[TutorAgent][plan] route=general mode={body.mode!r} known_decks={len(body.decks)} requested_cards={requested_count or '-'}", flush=True)
     decks = "\n".join(deck[:120] for deck in body.decks)
     folders = "\n".join(folder[:120] for folder in body.vocabularyFolders)
     calendar_entries = "\n".join(entry[:160] for entry in body.calendarEntries)
     exclude_terms = "\n".join(term[:120] for term in body.excludeTerms) if attached else ""
     term_subjects = "\n".join(subject[:120] for subject in body.termSubjects)
-    prompt = ai_prompts.agent_plan(language, body.mode, body.sourceLanguage, body.targetLanguage, decks, folders, body.message, calendar_entries, body.today or "", exclude_terms, term_subjects)
+    prompt = ai_prompts.agent_plan(language, body.mode, body.sourceLanguage, body.targetLanguage, decks, folders, body.message,
+                                   calendar_entries, body.today or "", exclude_terms, term_subjects, body.revisePlan or "")
     plan = sanitize_agent_plan(execute_ai(request, db, account, [{"text": prompt}, *attached], AGENT_PLAN_SCHEMA))
     plan = drop_unknown_deck_actions(plan, body.decks)
     plan = canonical_folder_names(plan, body.vocabularyFolders)

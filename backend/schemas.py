@@ -166,6 +166,8 @@ class AgentPlanRequest(AttachmentFields):
     today: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     # Vocabulary already taken from the attached material in earlier rounds; the next round continues after them.
     excludeTerms: list[str] = Field(default_factory=list, max_length=1_000)
+    # The proposal the learner wants changed (its actions as JSON). The message then says what to change.
+    revisePlan: str | None = Field(default=None, max_length=60_000)
 
 
 class SummaryCard(BaseModel):

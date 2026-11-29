@@ -346,7 +346,7 @@ def test_notes_sync_between_two_devices(client):
     # Device B starts from nothing and receives both notes with their folder.
     b = client.post("/api/v1/notes/sync", headers=headers, json={}).json()
     assert sorted(n["title"] for n in b["notes"]) == ["Osmose", "Zelle"]
-    assert b["folders"] == [{"id": folder_id, "name": "Bio", "createdAt": "2026-11-01T10:00:00Z"}]
+    assert b["folders"] == [{"id": folder_id, "name": "Bio", "createdAt": "2026-11-01T10:00:00Z", "parentID": None}]
     assert next(n for n in b["notes"] if n["id"] == first_id)["folderID"] == folder_id
 
     # B edits "Zelle" later and deletes "Osmose" for good.
@@ -369,6 +369,21 @@ def test_notes_sync_between_two_devices(client):
     assert client.post("/api/v1/notes/sync", headers=headers, json={"cursor": fresh["cursor"]}).json()["notes"] == []
     other = sign_in(client, "apple-notes-other")
     assert client.post("/api/v1/notes/sync", headers=other, json={}).json()["notes"] == []
+
+
+def test_note_subfolders_keep_their_parent(client):
+    headers = sign_in(client, "apple-notes-subfolders")
+    subject, topic = "55555555-5555-5555-5555-555555555555", "66666666-6666-6666-6666-666666666666"
+    client.post("/api/v1/notes/sync", headers=headers, json={"folders": [
+        {"id": subject, "name": "Bio", "createdAt": "2026-11-01T10:00:00Z"},
+        {"id": topic, "name": "Zelle", "parentID": subject, "createdAt": "2026-11-01T10:00:00Z"},
+        # A folder pointing at itself is stored without a parent.
+        {"id": "77777777-7777-7777-7777-777777777777", "name": "Kaputt", "parentID": "77777777-7777-7777-7777-777777777777", "createdAt": "2026-11-01T10:00:00Z"},
+    ]})
+    folders = {f["name"]: f for f in client.post("/api/v1/notes/sync", headers=headers, json={}).json()["folders"]}
+    assert folders["Zelle"]["parentID"] == subject
+    assert folders["Bio"]["parentID"] is None
+    assert folders["Kaputt"]["parentID"] is None
 
 
 def test_notes_sync_rejects_bad_input(client):
