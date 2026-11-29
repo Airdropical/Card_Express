@@ -7,7 +7,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, create_engine
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, create_engine
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
@@ -97,6 +97,42 @@ class GeneratedTest(Base):
     day: Mapped[str] = mapped_column(String(10), primary_key=True)
     questions: Mapped[Any] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class SyncedNote(Base):
+    """A note from the Notizen app. Deleted notes stay as a tombstone (removed) so other devices learn about it."""
+
+    __tablename__ = "notes"
+    __table_args__ = (Index("ix_notes_account_changed", "account_id", "changed_at"),)
+
+    account_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The note document as base64 JSON, exactly as the app stores it.
+    rich_data: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    plain_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    color_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Set by the device that edited the note; decides which of two edits wins.
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    folder_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Server time of the last change; the sync cursor compares against it.
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class SyncedNoteFolder(Base):
+    __tablename__ = "note_folders"
+    __table_args__ = (Index("ix_note_folders_account_changed", "account_id", "changed_at"),)
+
+    account_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class MathAttempt(Base):

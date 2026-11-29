@@ -33,7 +33,7 @@ import server  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 APPLE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 NONCE = "integration-test-nonce"
-TABLES = ["accounts", "user_profiles", "ai_usage", "device_tokens", "generated_tests", "math_attempts"]
+TABLES = ["accounts", "user_profiles", "ai_usage", "device_tokens", "generated_tests", "math_attempts", "notes", "note_folders"]
 
 
 def alembic(url, *arguments):
@@ -324,3 +324,57 @@ def test_math_task_adapts_and_check_records_strengths(client, database, monkeypa
     assert profile["topics"]["linear_equations"]["attempts"] == 1
 
     assert client.post("/api/v1/math/task", json={**base, "topic": "Bad Topic!"}, headers=headers).status_code == 422
+
+
+def note(note_id, title, updated, **extra):
+    return {"id": note_id, "title": title, "richData": "eyJ2IjoyfQ==", "plainText": title, "colorIndex": 1, "isPinned": False,
+            "createdAt": "2026-11-01T10:00:00Z", "updatedAt": updated, **extra}
+
+
+def test_notes_sync_between_two_devices(client):
+    headers = sign_in(client, "apple-notes")
+    folder_id, first_id, second_id = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
+
+    # Device A uploads a folder and two notes.
+    a = client.post("/api/v1/notes/sync", headers=headers, json={
+        "folders": [{"id": folder_id, "name": "Bio", "createdAt": "2026-11-01T10:00:00Z"}],
+        "notes": [note(first_id, "Zelle", "2026-11-01T10:00:00Z", folderID=folder_id), note(second_id, "Osmose", "2026-11-01T10:00:00Z")],
+    })
+    assert a.status_code == 200, a.text
+    cursor_a = a.json()["cursor"]
+
+    # Device B starts from nothing and receives both notes with their folder.
+    b = client.post("/api/v1/notes/sync", headers=headers, json={}).json()
+    assert sorted(n["title"] for n in b["notes"]) == ["Osmose", "Zelle"]
+    assert b["folders"] == [{"id": folder_id, "name": "Bio", "createdAt": "2026-11-01T10:00:00Z"}]
+    assert next(n for n in b["notes"] if n["id"] == first_id)["folderID"] == folder_id
+
+    # B edits "Zelle" later and deletes "Osmose" for good.
+    client.post("/api/v1/notes/sync", headers=headers, json={
+        "cursor": b["cursor"], "notes": [note(first_id, "Zelle (neu)", "2026-11-02T10:00:00Z")], "removedNotes": [second_id],
+    })
+    # A sends an older edit of "Zelle": the newer one from B wins, and A learns about both changes.
+    a2 = client.post("/api/v1/notes/sync", headers=headers, json={
+        "cursor": cursor_a, "notes": [note(first_id, "Zelle (alt)", "2026-11-01T12:00:00Z")],
+    }).json()
+    by_id = {n["id"]: n for n in a2["notes"]}
+    assert by_id[first_id]["title"] == "Zelle (neu)"
+    assert by_id[second_id] == {"id": second_id, "removed": True}
+    # A deleted note cannot come back through an old upload.
+    client.post("/api/v1/notes/sync", headers=headers, json={"notes": [note(second_id, "Osmose", "2026-11-05T10:00:00Z")]})
+    fresh = client.post("/api/v1/notes/sync", headers=headers, json={}).json()
+    assert [n["title"] for n in fresh["notes"]] == ["Zelle (neu)"]
+
+    # Nothing new since the last cursor, and other accounts see nothing.
+    assert client.post("/api/v1/notes/sync", headers=headers, json={"cursor": fresh["cursor"]}).json()["notes"] == []
+    other = sign_in(client, "apple-notes-other")
+    assert client.post("/api/v1/notes/sync", headers=other, json={}).json()["notes"] == []
+
+
+def test_notes_sync_rejects_bad_input(client):
+    headers = sign_in(client, "apple-notes-bad")
+    assert client.post("/api/v1/notes/sync", json={}).status_code == 401
+    bad = note("44444444-4444-4444-4444-444444444444", "x", "2026-11-01T10:00:00Z", richData="@@not base64@@")
+    assert client.post("/api/v1/notes/sync", headers=headers, json={"notes": [bad]}).status_code == 400
+    assert client.post("/api/v1/notes/sync", headers=headers, json={"cursor": "gestern"}).status_code == 400
+    assert client.post("/api/v1/notes/sync", headers=headers, json={"unknown": 1}).status_code == 422

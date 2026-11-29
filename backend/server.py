@@ -25,6 +25,7 @@ import apple_auth
 import config
 import daily_tests
 import math_skill
+import notes_sync
 from agent_plan import (
     CARD_ACTION_TYPES,
     CLAIMS_DONE,
@@ -284,6 +285,15 @@ def topic_summary(rows: list[MathAttempt]) -> dict[str, Any]:
         "nextDifficulty": math_skill.recommended_difficulty(attempts),
         "recentMistakes": [row.mistake_skill for row in rows[:5] if row.mistake_skill],
     }
+
+
+@app.post("/api/v1/notes/sync")
+def notes_sync_endpoint(body: notes_sync.NotesSyncRequest, request: Request, response: Response,
+                        account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    """Notizen app: upload local changes and receive everything changed on other devices since `cursor`."""
+    response.headers["Cache-Control"] = "no-store"
+    fail_rate_limit(db, request, "notes-sync", limit=60, window_seconds=60, subject=str(account.id), by_ip=False)
+    return notes_sync.sync(db, account, body)
 
 
 @app.get("/api/v1/math/profile")
