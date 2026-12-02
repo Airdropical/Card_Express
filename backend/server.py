@@ -26,6 +26,7 @@ import config
 import daily_tests
 import math_skill
 import notes_sync
+import quiz
 from agent_plan import (
     CARD_ACTION_TYPES,
     CLAIMS_DONE,
@@ -54,6 +55,7 @@ from schemas import (
     AGENT_PLAN_SCHEMA,
     AttachmentFields,
     CARD_SCHEMA,
+    QUIZ_SCHEMA,
     EVALUATION_SCHEMA,
     MATH_CHECK_SCHEMA,
     MATH_TASK_SCHEMA,
@@ -63,6 +65,7 @@ from schemas import (
     AppleSignInRequest,
     Credentials,
     DailyTestRequest,
+    QuizRequest,
     DeviceRegistration,
     DeviceRemoval,
     MathCheckRequest,
@@ -266,6 +269,21 @@ def daily_test(body: DailyTestRequest, request: Request, account: Account = Depe
     except Exception:
         db.rollback()  # A parallel request stored the same test first; this one is still valid to return.
     return {"questions": questions, "cached": False}
+
+
+@app.post("/api/v1/quiz")
+def multiple_choice_quiz(body: QuizRequest, request: Request, account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    """A multiple-choice quiz from the learner's cards, vocabulary or terms. The options are checked and shuffled here."""
+    items = [item.model_dump() for item in body.items]
+    picked = quiz.pick_items(items)
+    count = min(body.count, len(picked))
+    prompt = ai_prompts.quiz(body.source, body.focus, body.title.strip() or "my material", count, quiz.material(picked),
+                             body.language, body.sourceLanguage or "the learner's language", body.targetLanguage or "the target language")
+    result = execute_ai(request, db, account, [{"text": prompt}], QUIZ_SCHEMA)
+    questions = quiz.clean(result.get("questions"), count, len(items))
+    if len(questions) < min(quiz.MIN_QUESTIONS, count):
+        raise HTTPException(status_code=502, detail="AI did not create a usable quiz; please try again")
+    return {"questions": questions}
 
 
 def math_attempts(db: Session, account: Account, topic: Optional[str] = None, limit: int = 200) -> list[MathAttempt]:

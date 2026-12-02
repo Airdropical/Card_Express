@@ -6,6 +6,7 @@ from .planning import agent_plan
 from .summary import summarize_cards
 from .tests import daily_test
 from .math import math_check, math_task
+from .quiz import quiz
 
 __all__ = [
     "agent_plan",
@@ -17,6 +18,7 @@ __all__ = [
     "existing_deck_cards",
     "new_subdeck_cards",
     "new_tree_cards",
+    "quiz",
     "summarize_cards",
     "tutor_conversation",
 ]

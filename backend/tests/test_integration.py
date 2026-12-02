@@ -226,6 +226,31 @@ def test_daily_test_is_checked_first_written_once_and_then_served_from_storage(c
     assert count(engine, "generated_tests") == 1
 
 
+def test_quiz_is_written_from_the_learners_items_and_checked(client, monkeypatch):
+    headers = sign_in(client, "apple-quiz", ip="10.1.0.42")  # eigene IP: Anmelde-Limit pro IP
+    prompts = []
+
+    def write_quiz(parts, schema):
+        prompts.append(parts[0]["text"])
+        good = [{"question": f"Was heißt w{i}?", "options": [f"t{i}", "x", "y", "z"], "correct": 0, "explanation": "so", "source": i} for i in range(5)]
+        broken = {"question": "kaputt", "options": ["a", "b"], "correct": 0, "explanation": ""}
+        return gemini_reply({"questions": good + [broken]}), "primary-flash-lite"
+
+    monkeypatch.setattr(ai_client, "call_gemini", write_quiz)
+    items = [{"front": f"w{i}", "back": f"t{i}"} for i in range(6)]
+    body = {"source": "vocabulary", "focus": "grammar", "title": "Unit 1", "count": 5, "sourceLanguage": "Deutsch", "targetLanguage": "Englisch", "items": items}
+    response = client.post("/api/v1/quiz", json=body, headers=headers)
+    assert response.status_code == 200, response.text
+    questions = response.json()["questions"]
+    assert len(questions) == 5 and all(q["options"][q["correct"]] == f"t{q['source']}" for q in questions)
+    assert "grammar" in prompts[0] and "Unit 1" in prompts[0] and "0. w0 — t0" in prompts[0]
+
+    monkeypatch.setattr(ai_client, "call_gemini", lambda parts, schema: (gemini_reply({"questions": []}), "primary-flash-lite"))
+    assert client.post("/api/v1/quiz", json=body, headers=headers).status_code == 502
+    assert client.post("/api/v1/quiz", json={**body, "items": items[:2]}, headers=headers).status_code == 422
+    assert client.post("/api/v1/quiz", json={**body, "source": "pdf"}, headers=headers).status_code == 422
+
+
 def test_push_job_is_closed_without_secret_and_notifies_each_account_once(client, database, monkeypatch):
     _, engine = database
     headers = sign_in(client, "apple-push")

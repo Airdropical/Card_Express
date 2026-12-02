@@ -91,6 +91,26 @@ class DailyTestRequest(BaseModel):
     cards: list[TestCard] = Field(min_length=1, max_length=400)
 
 
+class QuizItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    front: str = Field(min_length=1, max_length=600)
+    back: str = Field(min_length=1, max_length=1_200)
+    extra: str = Field(default="", max_length=600)
+
+
+class QuizRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(pattern="^(cards|vocabulary|terms)$")
+    # Only for vocabulary: what the questions test.
+    focus: str = Field(default="mixed", pattern="^(meaning|grammar|mixed)$")
+    title: str = Field(default="", max_length=120)
+    count: int = Field(default=10, ge=3, le=20)
+    language: str = Field(default="German", max_length=40)
+    sourceLanguage: str = Field(default="", max_length=40)
+    targetLanguage: str = Field(default="", max_length=40)
+    items: list[QuizItem] = Field(min_length=3, max_length=400)
+
+
 class DeviceRegistration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=32, max_length=200, pattern="^[0-9a-fA-F]+$")
@@ -182,6 +202,22 @@ class SummaryRequest(BaseModel):
     language: str = Field(default="German", max_length=60)
 
 
+QUIZ_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"questions": {"type": "ARRAY", "items": {
+        "type": "OBJECT",
+        "properties": {
+            "question": {"type": "STRING"},
+            "options": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "correct": {"type": "INTEGER"},
+            "explanation": {"type": "STRING"},
+            "source": {"type": "INTEGER"},
+        },
+        "required": ["question", "options", "correct", "explanation"],
+        "propertyOrdering": ["question", "options", "correct", "explanation", "source"],
+    }}},
+    "required": ["questions"],
+}
 CARD_SCHEMA = {"type": "OBJECT", "properties": {"cards": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"question": {"type": "STRING"}, "answer": {"type": "STRING"}}, "required": ["question", "answer"]}}}, "required": ["cards"]}
 EVALUATION_SCHEMA = {"type": "OBJECT", "properties": {"rating": {"type": "STRING", "enum": ["easy", "good", "hard", "wrong"]}, "feedback": {"type": "STRING"}}, "required": ["rating", "feedback"]}
 REPLY_SCHEMA = {"type": "OBJECT", "properties": {"reply": {"type": "STRING"}}, "required": ["reply"]}
