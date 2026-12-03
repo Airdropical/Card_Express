@@ -2,6 +2,7 @@
 
 # Vocabulary entries per response when copying from an attachment; the app asks again for the rest.
 ATTACHMENT_BATCH = 60
+from .cards import CARD_COPY_BATCH  # noqa: E402
 
 
 def agent_plan(
@@ -44,7 +45,8 @@ def agent_plan(
         "Keep example sentences very short there, or leave them empty when the material has none. "
         "Keep the material's own main words exactly: if a row lists a main word and then synonyms or alternatives (for example a column 'Synonyme'), the main word goes into term or translation and the alternatives only into synonyms; never replace the main word by a synonym. "
         "The material may list the two languages in either order (for example an English column before a German one). Always put the " + source_language + " side into term and the " + target_language + " side into translation, swapping columns where needed, and keep this the same for every entry. "
-        + ("These entries were already taken over and must not be repeated; continue with the next entries in the material and return no vocabulary action when none are left:\n" + exclude_terms + "\n" if exclude_terms else "")
+        + "When the user wants flashcards taken from attached material (for example cards or question–answer pairs made elsewhere), take over EVERY card from the material in order with its wording, up to " + str(CARD_COPY_BATCH) + " cards in one action; do not invent, merge or skip cards, and ignore the usual limit of 20 cards for this. "
+        + ("These entries or card questions were already taken over and must not be repeated; continue with the next ones in the material and return no vocabulary or card action when none are left:\n" + exclude_terms + "\n" if exclude_terms else "")
         + "Provide concise target-language example sentences for review and valid synonyms where useful. For EVERY vocabulary entry, always provide pronunciation as a concise, accurate IPA transcription of the translated word in the target language. Enclose the IPA in slashes. Never leave pronunciation empty, use ordinary respelling, or transcribe the source term instead. If uncertain about a rare word, provide the best standard dictionary-style IPA for the target language rather than omitting it. Never use respelling approximations such as 'uh' or 'ay'. "
         "Assign every vocabulary entry a consistent difficulty from 1 to 3 using this rubric, relative to a general language learner when no proficiency level is supplied: 1=common, concrete everyday word with a straightforward meaning and form; 2=less frequent or context-dependent word, moderate abstraction, spelling/form challenge, or several common meanings; 3=uncommon, specialized, or abstract word, idiom, irregular or non-transparent form, or translation with important nuances. Consider both the source term and its translation. Do not rate by word length alone, do not randomly distribute levels, and do not infer a learner-specific weakness from data you were not given. If evidence is mixed, choose 2. Apply the same criteria consistently across the whole list. Do not mix language pairs or invent alternate language directions. "
         "For a new main flashcard deck use create_deck with deckName. When a request combines a new main deck, a subdeck, and cards, return ONE create_deck_tree action only, with deckName, subdeckName, and all cards on that action. "
@@ -56,7 +58,7 @@ def agent_plan(
         "To rename an existing deck use rename_deck with deckName (exact current name) and newName; 'nenn X um in Y', 'X soll Y heißen' and 'X → Y' all mean renaming. When the user wants to be tested or quizzed on an existing deck now, use start_test with its exact deckName; never for a deck that does not exist. "
         "Never delete or rename anything the user did not explicitly ask for. "
         + ("Today is " + today + "; resolve relative dates such as 'tomorrow' or 'next Friday' from it. " if today else "")
-        + "Keep at most 20 flashcards per deck action and return at most 6 total actions. Existing flashcard decks:\n" + decks
+        + "Keep at most 20 flashcards per deck action (except cards taken from attached material) and return at most 6 total actions. Existing flashcard decks:\n" + decks
         + "\nExisting calendar entries:\n" + (calendar_entries or "(none)")
         + "\nExisting glossary subjects:\n" + (term_subjects or "(none)")
         + "\nFolders for active language pair " + source_language + " → " + target_language + ":\n" + folders

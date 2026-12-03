@@ -518,11 +518,12 @@ def generate_cards(body: GenerateCardsRequest, request: Request, account: Accoun
         parts.append(image_part(body.imageBase64, body.mimeType))
     if not parts:
         raise HTTPException(status_code=400, detail="Provide source text or an image")
-    prompt = ai_prompts.card_generation(language_name(body.language), body.style, body.instructions)
+    excluded = "\n".join(question[:200] for question in body.excludeQuestions)
+    prompt = ai_prompts.card_generation(language_name(body.language), body.style, body.instructions, excluded)
     result = execute_ai(request, db, account, [{"text": prompt}, *parts], CARD_SCHEMA)
     if not isinstance(result.get("cards"), list):
         raise HTTPException(status_code=502, detail="AI returned invalid flashcards")
-    return {"cards": valid_cards(result["cards"])[:20]}
+    return {"cards": valid_cards(result["cards"])[: ai_prompts.CARD_COPY_BATCH]}
 
 
 @app.post("/api/evaluate")
@@ -582,6 +583,20 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
     attached = attachment_parts(body)
     # Beim Anpassen eines Vorschlags gilt immer der allgemeine Planer: Er bekommt den bisherigen Vorschlag mit.
     explicit = None if body.revisePlan else explicit_card_request(body, language)
+    if explicit and attached:
+        # Karten aus einer PDF oder einem Foto: übernehmen statt neu erfinden, ohne feste Anzahl.
+        route, _, _, action, path = explicit
+        excluded = "\n".join(term[:200] for term in body.excludeTerms)
+        prompt = ai_prompts.cards_from_material(language, "the deck " + " › ".join(path), body.message, excluded)
+        print(f"[TutorAgent][plan] route={route}_from_material excluded={len(body.excludeTerms)}", flush=True)
+        result = execute_ai(request, db, account, [{"text": prompt}, *attached], CARD_SCHEMA)
+        cards = valid_cards(result.get("cards"))[: ai_prompts.CARD_COPY_BATCH]
+        if not cards:
+            if body.excludeTerms:
+                return {"reply": "", "actions": []}  # Weiterfragen: Es ist nichts mehr übrig.
+            raise HTTPException(status_code=502, detail="AI did not find flashcards in the attachment; please try again")
+        action["cards"] = cards
+        return {"reply": preview_reply(language, path, len(cards)), "actions": [action]}
     if explicit:
         route, prompt, count, action, path = explicit
         print(f"[TutorAgent][plan] route={route} cards={count} attachment={bool(attached)}", flush=True)
@@ -589,7 +604,8 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
         action["cards"] = exact_cards(result, count)
         return {"reply": preview_reply(language, path, count), "actions": [action]}
 
-    requested_count = None if body.revisePlan else requested_flashcard_count(body.message)
+    # Mit Anhang ist eine genannte Zahl nur ein Hinweis: Es zählt, was im Material steht.
+    requested_count = None if body.revisePlan or attached else requested_flashcard_count(body.message)
     print(f"[TutorAgent][plan] route=general mode={body.mode!r} known_decks={len(body.decks)} requested_cards={requested_count or '-'}", flush=True)
     decks = "\n".join(deck[:120] for deck in body.decks)
     folders = "\n".join(folder[:120] for folder in body.vocabularyFolders)

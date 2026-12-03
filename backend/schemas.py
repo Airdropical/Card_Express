@@ -50,6 +50,8 @@ class GenerateCardsRequest(BaseModel):
     language: str = Field(default="German", max_length=60)
     style: str = Field(default="automatic", max_length=60)
     instructions: str = Field(default="", max_length=1_000)
+    # Bereits übernommene Kartenfragen: Bei langen Dokumenten fragt die App mit diesen weiter.
+    excludeQuestions: list[str] = Field(default_factory=list, max_length=1_000)
 
 
 class EvaluateRequest(BaseModel):

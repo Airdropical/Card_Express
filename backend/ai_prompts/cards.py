@@ -6,10 +6,36 @@ _VARIETY = (
 )
 
 
-def card_generation(language: str, style: str, instructions: str) -> str:
+CARD_COPY_BATCH = 80
+
+_FROM_MATERIAL = (
+    "If the material already consists of flashcards or question–answer pairs (for example 'Frage/Antwort', 'Q/A', 'Vorderseite/Rückseite', "
+    "a numbered list of questions with answers, or a two-column table), take over EVERY one of them, in the order they appear, "
+    "with the material's wording; only fix obvious typos. Do not merge, shorten, skip or invent cards. "
+    "Otherwise create cards that cover the whole material: about one card per key fact, definition or step, without duplicates or invention. "
+    f"Return at most {CARD_COPY_BATCH} cards in this reply; if there are more, return the first {CARD_COPY_BATCH} in order. "
+)
+
+
+def _excluded(exclude_questions: str) -> str:
+    if not exclude_questions:
+        return ""
+    return ("These cards were already taken over and must not be repeated; continue with the next cards in the material "
+            "and return an empty list when none are left:\n" + exclude_questions + "\n")
+
+
+def card_generation(language: str, style: str, instructions: str, exclude_questions: str = "") -> str:
     return (
-        f"Create 5 to 12 accurate flashcards in {language}. Cover key facts without duplicates or invention. "
-        f"Style: {style}. {instructions} Reply only with the requested JSON."
+        f"Create flashcards in {language} from the material. " + _FROM_MATERIAL
+        + f"Style: {style}. {instructions} " + _excluded(exclude_questions) + "Reply only with the requested JSON."
+    )
+
+
+def cards_from_material(language: str, target: str, user_instruction: str, exclude_questions: str = "") -> str:
+    """Cards for a known deck, taken from attached material (PDF, photo) instead of being invented."""
+    return (
+        f"Create flashcards in {language} for {target} from the attached material. " + _FROM_MATERIAL
+        + _excluded(exclude_questions) + "Do not claim the cards are saved. Return only the required JSON. User instruction: " + user_instruction
     )
 
 

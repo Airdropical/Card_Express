@@ -418,3 +418,29 @@ def test_notes_sync_rejects_bad_input(client):
     assert client.post("/api/v1/notes/sync", headers=headers, json={"notes": [bad]}).status_code == 400
     assert client.post("/api/v1/notes/sync", headers=headers, json={"cursor": "gestern"}).status_code == 400
     assert client.post("/api/v1/notes/sync", headers=headers, json={"unknown": 1}).status_code == 422
+
+
+def test_cards_from_a_pdf_are_all_taken_over_not_invented(client, monkeypatch):
+    headers = sign_in(client, "apple-pdf-cards", ip="10.1.0.43")
+    prompts = []
+
+    def copy_cards(parts, schema):
+        prompts.append(parts[0]["text"])
+        done = "Bereits" in parts[0]["text"] or "already taken over" in parts[0]["text"]
+        cards = [] if done else [{"question": f"Frage {i}?", "answer": f"Antwort {i}"} for i in range(25)]
+        return gemini_reply({"cards": cards}), "primary-flash-lite"
+
+    monkeypatch.setattr(ai_client, "call_gemini", copy_cards)
+    body = {"message": "Füge alle Karten aus der PDF dem Deck Bio hinzu", "decks": ["Bio"], "language": "German", "mode": "automatic",
+            "sourceLanguage": "Deutsch", "targetLanguage": "Englisch", "vocabularyFolders": [], "documentText": "Frage 0? Antwort 0 …", "documentName": "karten.pdf"}
+    first = client.post("/api/agent-plan", json=body, headers=headers)
+    assert first.status_code == 200, first.text
+    action = first.json()["actions"][0]
+    assert action["deckName"] == "Bio" and len(action["cards"]) == 25
+    assert "take over EVERY" in prompts[0] and "exactly 10" not in prompts[0]
+
+    rest = client.post("/api/agent-plan", json={**body, "excludeTerms": ["Frage 0?"]}, headers=headers).json()
+    assert rest["actions"] == [] and "already taken over" in prompts[1]
+
+    generated = client.post("/api/generate-cards", json={"text": "Frage 1? Antwort 1", "excludeQuestions": ["Frage 0?"]}, headers=headers)
+    assert generated.status_code == 200 and "Frage 0?" in prompts[2]
