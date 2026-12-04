@@ -244,9 +244,15 @@ def test_quiz_is_written_from_the_learners_items_and_checked(client, monkeypatch
     questions = response.json()["questions"]
     assert len(questions) == 5 and all(q["options"][q["correct"]] == f"t{q['source']}" for q in questions)
     assert "grammar" in prompts[0] and "Unit 1" in prompts[0] and "0. w0 — t0" in prompts[0]
+    assert "exactly one question for each numbered item" not in prompts[0]  # 6 Einträge, 5 Fragen
+
+    client.post("/api/v1/quiz", json={**body, "items": items[:5], "distractors": [{"front": "andere", "back": "other"}]}, headers=headers)
+    assert "exactly one question for each numbered item" in prompts[1] and "ONLY as material for plausible wrong options" in prompts[1]
+    assert "- andere — other" in prompts[1]
 
     monkeypatch.setattr(ai_client, "call_gemini", lambda parts, schema: (gemini_reply({"questions": []}), "primary-flash-lite"))
     assert client.post("/api/v1/quiz", json=body, headers=headers).status_code == 502
+    monkeypatch.setattr(ai_client, "call_gemini", write_quiz)
     assert client.post("/api/v1/quiz", json={**body, "items": items[:2]}, headers=headers).status_code == 422
     assert client.post("/api/v1/quiz", json={**body, "source": "pdf"}, headers=headers).status_code == 422
 

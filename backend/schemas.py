@@ -111,6 +111,8 @@ class QuizRequest(BaseModel):
     sourceLanguage: str = Field(default="", max_length=40)
     targetLanguage: str = Field(default="", max_length=40)
     items: list[QuizItem] = Field(min_length=3, max_length=400)
+    # Weitere Einträge der Auswahl: nur Stoff für falsche Antworten, keine eigenen Fragen.
+    distractors: list[QuizItem] = Field(default_factory=list, max_length=100)
 
 
 class DeviceRegistration(BaseModel):

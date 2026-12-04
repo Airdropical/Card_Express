@@ -277,8 +277,9 @@ def multiple_choice_quiz(body: QuizRequest, request: Request, account: Account =
     items = [item.model_dump() for item in body.items]
     picked = quiz.pick_items(items)
     count = min(body.count, len(picked))
+    distractors = "\n".join(f"- {item.front[:120]} — {item.back[:200]}" for item in body.distractors)
     prompt = ai_prompts.quiz(body.source, body.focus, body.title.strip() or "my material", count, quiz.material(picked),
-                             body.language, body.sourceLanguage or "the learner's language", body.targetLanguage or "the target language")
+                             body.language, body.sourceLanguage or "the learner's language", body.targetLanguage or "the target language", distractors)
     result = execute_ai(request, db, account, [{"text": prompt}], QUIZ_SCHEMA)
     questions = quiz.clean(result.get("questions"), count, len(items))
     if len(questions) < min(quiz.MIN_QUESTIONS, count):

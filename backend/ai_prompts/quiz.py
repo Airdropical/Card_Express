@@ -1,7 +1,7 @@
 """Prompt for multiple-choice quizzes built from the learner's own cards, vocabulary or terms."""
 
 
-def quiz(source: str, focus: str, title: str, count: int, material: str, language: str, source_language: str, target_language: str) -> str:
+def quiz(source: str, focus: str, title: str, count: int, material: str, language: str, source_language: str, target_language: str, distractors: str = "") -> str:
     if source == "vocabulary":
         if focus == "grammar":
             kind = (
@@ -40,9 +40,16 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
         "Rules: every question has exactly four short options; exactly one is correct, the three others are clearly wrong for someone "
         "who knows the material but would tempt someone who does not. All four options have a similar length and style, so the correct one "
         "does not stand out. Never use 'all of the above' or 'none of the above'. Every question must be answerable from the material alone. "
-        "Use each item at most once and cover as many different items as possible. In 'correct' give the index (0–3) of the right option. "
+        + ("Write exactly one question for each numbered item below, in any order, and use every item exactly once. "
+           if count >= _count_lines(material) else "Use each item at most once and cover as many different items as possible. ")
+        + "In 'correct' give the index (0–3) of the right option. "
         "In 'explanation' explain in one or two short sentences why it is right (and, if helpful, why the most tempting wrong option is wrong). "
         "In 'source' give the number of the item the question is based on. "
         f"Write questions, options and explanations in {language}, except words and sentences that are being practised in another language. "
         "Return only the required JSON.\nMaterial:\n" + material
+        + ("\nMore entries from the same set, ONLY as material for plausible wrong options (never ask about them):\n" + distractors if distractors else "")
     )
+
+
+def _count_lines(material: str) -> int:
+    return sum(1 for line in material.splitlines() if line.strip())
