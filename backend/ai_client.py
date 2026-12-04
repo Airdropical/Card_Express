@@ -132,14 +132,15 @@ def release_ai_usage(db: Session, usage_id: UUID) -> None:
     db.commit()
 
 
-def call_gemini(parts: list[dict[str, Any]], schema: dict[str, Any]) -> tuple[dict[str, Any], str]:
+def call_gemini(parts: list[dict[str, Any]], schema: dict[str, Any], temperature: float | None = None) -> tuple[dict[str, Any], str]:
     """Send the request and return the raw API response with the model that answered."""
     models = [config.GEMINI_MODEL]
     if config.GEMINI_FALLBACK_MODEL and config.GEMINI_FALLBACK_MODEL != config.GEMINI_MODEL:
         models.append(config.GEMINI_FALLBACK_MODEL)
     payload = json.dumps({
         "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {"responseMimeType": "application/json", "responseSchema": schema, "maxOutputTokens": config.AI_MAX_OUTPUT_TOKENS},
+        "generationConfig": {"responseMimeType": "application/json", "responseSchema": schema, "maxOutputTokens": config.AI_MAX_OUTPUT_TOKENS,
+                             **({"temperature": temperature} if temperature is not None else {})},
     }, ensure_ascii=False).encode("utf-8")
     for model in models:
         is_last = model == models[-1]
@@ -184,7 +185,7 @@ def parse_gemini_output(response: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def execute_ai(request: Request, db: Session, account: Account, parts: list[dict[str, Any]], schema: dict[str, Any]) -> dict[str, Any]:
+def execute_ai(request: Request, db: Session, account: Account, parts: list[dict[str, Any]], schema: dict[str, Any], temperature: float | None = None) -> dict[str, Any]:
     if not config.GEMINI_API_KEY:
         raise HTTPException(status_code=503, detail="Set GEMINI_API_KEY (or GOOGLE_API_KEY) in the Railway service variables")
     unlimited_operator = is_unlimited(account)
@@ -192,7 +193,8 @@ def execute_ai(request: Request, db: Session, account: Account, parts: list[dict
         fail_rate_limit(db, request, "ai", limit=config.AI_RATE_LIMIT_PER_MINUTE, window_seconds=60, subject=str(account.id), by_ip=False)
     usage = reserve_ai_usage(db, account, enforce_limits=not unlimited_operator)
     try:
-        response, model = call_gemini(parts, schema)
+        # Nur wer eine Temperatur braucht (z. B. Begriffe aus Dokumenten), gibt sie mit; sonst bleibt der Aufruf wie bisher.
+        response, model = call_gemini(parts, schema, **({"temperature": temperature} if temperature is not None else {}))
     except Exception:
         release_ai_usage(db, usage.id)
         raise

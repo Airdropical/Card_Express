@@ -207,6 +207,36 @@ def detect_existing_deck_cards_request(message: str, decks: list[str]) -> dict[s
     return {"deckName": target, "parentDeck": parent, "cardCount": count}
 
 
+def detect_new_deck_name(message: str, decks: list[str]) -> str | None:
+    """„… in ein neues Deck Zellbiologie“, „neues Deck namens X“: der Name eines neuen Hauptdecks."""
+    match = re.search(
+        r"\bneue[snm]?\s+(?:haupt)?deck\s+(?:namens\s+|mit\s+dem\s+namen\s+|called\s+|named\s+)?[\"“„']?([^\"“”„'\n,;:!?()]+?)[\"“”']?\s*(?:$|[,;:!?.]|\s+(?:hinzu|an|anlegen|erstellen|und)\b)",
+        message, re.IGNORECASE)
+    if not match:
+        match = re.search(r"\bnew\s+deck\s+(?:called\s+|named\s+)?[\"“']?([^\"”'\n,;:!?()]+?)[\"”']?\s*(?:$|[,;:!?.])", message, re.IGNORECASE)
+    if not match:
+        return None
+    name = match.group(1).strip().strip(" '\"“”„")
+    if not name or len(name) > 80 or any(name.casefold() == str(deck).strip().casefold() for deck in decks):
+        return None
+    return name
+
+
+def detect_term_subject(message: str, subjects: list[str]) -> tuple[str, bool] | None:
+    """Fach für „Begriffe aus der PDF …“: ein vorhandenes (Name im Satz) oder ein neues („im Fach Chemie“).
+
+    Gibt (Name, ist_neu) zurück oder None, wenn es nicht um Begriffe geht.
+    """
+    if not re.search(r"(?:begriff|fremdw|fachw|glossar)", message, re.IGNORECASE) or re.search(r"vokabel|vocab", message, re.IGNORECASE):
+        return None
+    names = [re.sub(r"\s*\(\d+\)\s*$", "", str(subject)).strip() for subject in subjects]
+    found = [name for name in names if name and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message, re.IGNORECASE)]
+    if found:
+        return max(found, key=len), False
+    match = re.search(r"\b(?i:ordner|fach|bereich|thema)\s+[\"„“']?([A-ZÄÖÜ][\wÄÖÜäöüß\-]{1,40})", message)
+    return (match.group(1), True) if match else None
+
+
 def sanitize_agent_plan(plan: dict[str, Any]) -> dict[str, Any]:
     actions = plan.get("actions", [])
     if not isinstance(actions, list):
@@ -247,7 +277,7 @@ def sanitize_agent_plan(plan: dict[str, Any]) -> dict[str, Any]:
         if kind == "add_terms" and (not str(action.get("subjectName", "")).strip() or not action.get("termEntries")):
             continue
         if kind in ("create_term_subject", "add_terms") and isinstance(action.get("termEntries"), list):
-            action["termEntries"] = [entry for entry in action["termEntries"] if isinstance(entry, dict) and str(entry.get("term", "")).strip() and str(entry.get("definition", "")).strip()][:VOCABULARY_PER_RESPONSE]
+            action["termEntries"] = [entry for entry in action["termEntries"] if isinstance(entry, dict) and str(entry.get("term", "")).strip() and str(entry.get("definition", "")).strip()][:80]
         if kind in ("create_vocabulary_folder", "add_vocabulary"):
             # One response never carries more than a batch; larger lists arrive over several requests.
             action["vocabularyEntries"] = action["vocabularyEntries"][:VOCABULARY_PER_RESPONSE]

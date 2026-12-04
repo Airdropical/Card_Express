@@ -450,3 +450,53 @@ def test_cards_from_a_pdf_are_all_taken_over_not_invented(client, monkeypatch):
 
     generated = client.post("/api/generate-cards", json={"text": "Frage 1? Antwort 1", "excludeQuestions": ["Frage 0?"]}, headers=headers)
     assert generated.status_code == 200 and "Frage 0?" in prompts[2]
+
+
+def test_pdf_cards_into_a_new_deck_use_the_fixed_route(client, monkeypatch):
+    headers = sign_in(client, "apple-pdf-newdeck", ip="10.1.0.44")
+    monkeypatch.setattr(ai_client, "call_gemini", lambda parts, schema: (gemini_reply({"cards": [{"question": f"F{i}?", "answer": f"A{i}"} for i in range(35)]}), "primary-flash-lite"))
+    body = {"message": "Übernimm alle Karten aus der PDF in ein neues Deck Zellbiologie", "decks": ["Bio"], "language": "German", "mode": "automatic",
+            "sourceLanguage": "Deutsch", "targetLanguage": "Englisch", "vocabularyFolders": [], "documentText": "F0? A0 …", "documentName": "karten.pdf"}
+    plan = client.post("/api/agent-plan", json=body, headers=headers).json()
+    assert [(a["type"], a["deckName"], len(a.get("cards") or [])) for a in plan["actions"]] == [("create_deck", "Zellbiologie", 0), ("create_cards", "Zellbiologie", 35)]
+    more = client.post("/api/agent-plan", json={**body, "excludeTerms": ["F0?"]}, headers=headers).json()
+    assert [a["type"] for a in more["actions"]] == ["create_cards"]  # beim Weiterfragen kein zweites create_deck
+
+
+def test_an_empty_plan_with_attachment_is_asked_again(client, monkeypatch):
+    headers = sign_in(client, "apple-pdf-retry", ip="10.1.0.45")
+    replies = iter([{"reply": "Ich schlage vor …", "actions": []},
+                    {"reply": "ok", "actions": [{"type": "create_cards", "deckName": "Bio", "cards": [{"question": "Q", "answer": "A"}]}]}])
+    monkeypatch.setattr(ai_client, "call_gemini", lambda parts, schema: (gemini_reply(next(replies)), "primary-flash-lite"))
+    body = {"message": "Was steht in der PDF? Mach was Sinnvolles daraus", "decks": ["Bio"], "language": "German", "mode": "automatic",
+            "sourceLanguage": "Deutsch", "targetLanguage": "Englisch", "vocabularyFolders": [], "documentText": "Text", "documentName": "x.pdf"}
+    plan = client.post("/api/agent-plan", json=body, headers=headers).json()
+    assert [a["type"] for a in plan["actions"]] == ["create_cards"]
+
+
+def test_terms_from_a_pdf_keep_only_foreign_words_when_asked(client, monkeypatch):
+    headers = sign_in(client, "apple-pdf-terms", ip="10.1.0.46")
+    seen = {}
+
+    def glossary(parts, schema, temperature=None):
+        seen["temperature"], seen["prompt"] = temperature, parts[0]["text"]
+        return gemini_reply({"terms": [
+            {"term": "Proteine", "foreign": True, "definition": "Eiweiße"},
+            {"term": "Stoffwechsel", "foreign": False, "definition": "Umsatz von Stoffen"},
+            {"term": "Vitamin A, D, E, K", "foreign": True, "definition": "fettlöslich"},
+            {"term": "Calcium", "foreign": True, "definition": "Mineralstoff"},
+            {"term": "proteine", "foreign": True, "definition": "doppelt"},
+        ]}), "primary-flash-lite"
+
+    monkeypatch.setattr(ai_client, "call_gemini", glossary)
+    body = {"message": "Such dir aus der PDF Biologie Fremdbegriffe heraus und füge sie im Ordner Biologie (Begriffe) hinzu.", "decks": [],
+            "language": "German", "mode": "automatic", "sourceLanguage": "Deutsch", "targetLanguage": "Englisch", "vocabularyFolders": [],
+            "termSubjects": ["Biologie (3)"], "documentText": "…", "documentName": "bio.pdf"}
+    plan = client.post("/api/agent-plan", json=body, headers=headers).json()
+    action = plan["actions"][0]
+    assert (action["type"], action["subjectName"]) == ("add_terms", "Biologie")
+    assert [entry["term"] for entry in action["termEntries"]] == ["Proteine", "Calcium"]
+    assert seen["temperature"] == 0.1 and "WHOLE material" in seen["prompt"]
+
+    plain = client.post("/api/agent-plan", json={**body, "message": "Zieh die Fachbegriffe aus der PDF ins Fach Chemie"}, headers=headers).json()
+    assert plain["actions"][0]["type"] == "create_term_subject" and len(plain["actions"][0]["termEntries"]) == 3

@@ -206,6 +206,7 @@ class SummaryRequest(BaseModel):
     language: str = Field(default="German", max_length=60)
 
 
+TERMS_SCHEMA = {"type": "OBJECT", "properties": {"terms": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"term": {"type": "STRING"}, "foreign": {"type": "BOOLEAN"}, "definition": {"type": "STRING"}, "example": {"type": "STRING"}}, "required": ["term", "foreign", "definition"], "propertyOrdering": ["term", "foreign", "definition", "example"]}}}, "required": ["terms"]}
 QUIZ_SCHEMA = {
     "type": "OBJECT",
     "properties": {"questions": {"type": "ARRAY", "items": {

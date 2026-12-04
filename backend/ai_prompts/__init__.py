@@ -1,6 +1,6 @@
 """Prompt construction for the AI endpoints."""
 
-from .cards import CARD_COPY_BATCH, card_generation, cards_from_material, existing_deck_cards, new_subdeck_cards, new_tree_cards
+from .cards import CARD_COPY_BATCH, card_generation, cards_from_material, terms_from_material, existing_deck_cards, new_subdeck_cards, new_tree_cards
 from .conversation import evaluate_answer, tutor_conversation
 from .planning import agent_plan
 from .summary import summarize_cards
@@ -13,6 +13,7 @@ __all__ = [
     "CARD_COPY_BATCH",
     "card_generation",
     "cards_from_material",
+    "terms_from_material",
     "daily_test",
     "evaluate_answer",
     "math_check",

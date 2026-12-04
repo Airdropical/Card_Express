@@ -28,6 +28,8 @@ import math_skill
 import notes_sync
 import quiz
 from agent_plan import (
+    detect_new_deck_name,
+    detect_term_subject,
     CARD_ACTION_TYPES,
     CLAIMS_DONE,
     detect_deck_tree_request,
@@ -56,6 +58,7 @@ from schemas import (
     AttachmentFields,
     CARD_SCHEMA,
     QUIZ_SCHEMA,
+    TERMS_SCHEMA,
     EVALUATION_SCHEMA,
     MATH_CHECK_SCHEMA,
     MATH_TASK_SCHEMA,
@@ -584,6 +587,55 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
     attached = attachment_parts(body)
     # Beim Anpassen eines Vorschlags gilt immer der allgemeine Planer: Er bekommt den bisherigen Vorschlag mit.
     explicit = None if body.revisePlan else explicit_card_request(body, language)
+    new_deck = None if body.revisePlan or explicit or not attached else detect_new_deck_name(body.message, body.decks)
+    if new_deck and re.search(r"\b(?:karte|cards?|lernkarte|frage)", body.message, re.IGNORECASE):
+        # „Übernimm die Karten aus der PDF in ein neues Deck X“: fester Weg statt des allgemeinen Planers,
+        # der die Kartenaktion gelegentlich leer ließ.
+        excluded = "\n".join(term[:200] for term in body.excludeTerms)
+        prompt = ai_prompts.cards_from_material(language, "the new deck " + new_deck, body.message, excluded)
+        print(f"[TutorAgent][plan] route=new_deck_from_material excluded={len(body.excludeTerms)}", flush=True)
+        result = execute_ai(request, db, account, [{"text": prompt}, *attached], CARD_SCHEMA)
+        cards = valid_cards(result.get("cards"))[: ai_prompts.CARD_COPY_BATCH]
+        if not cards:
+            if body.excludeTerms:
+                return {"reply": "", "actions": []}
+            raise HTTPException(status_code=502, detail="AI did not find flashcards in the attachment; please try again")
+        actions = [{"type": "create_cards", "deckName": new_deck, "cards": cards}]
+        if not body.excludeTerms:
+            actions.insert(0, {"type": "create_deck", "deckName": new_deck})
+        return {"reply": preview_reply(language, [new_deck], len(cards)), "actions": actions}
+    term_target = None if body.revisePlan or explicit or new_deck or not attached else detect_term_subject(body.message, body.termSubjects)
+    if term_target:
+        # Begriffe aus einer PDF: fester Weg über das ganze Dokument. Der allgemeine Planer las sie
+        # gelegentlich als Vokabeln oder hörte nach dem ersten Abschnitt auf.
+        subject, is_new = term_target
+        excluded = "\n".join(term[:120] for term in body.excludeTerms)
+        prompt = ai_prompts.terms_from_material(language, subject, body.message, excluded)
+        print(f"[TutorAgent][plan] route=terms_from_material subject={subject!r} new={is_new} excluded={len(body.excludeTerms)}", flush=True)
+        # Niedrige Temperatur: Beim Durchsuchen eines Dokuments schwankte die Ausbeute sonst stark (11 bis 20 Begriffe).
+        result = execute_ai(request, db, account, [{"text": prompt}, *attached], TERMS_SCHEMA, temperature=0.1)
+        known = {term.casefold() for term in body.excludeTerms}
+        # „Fremdbegriffe/Fremdwörter“: nur Wörter fremder Herkunft. Eulio listet alle Begriffe und kennzeichnet sie;
+        # das Filtern hier ist verlässlicher, als ihn gleich auswählen zu lassen.
+        foreign_only = bool(re.search(r"fremd|foreign", body.message, re.IGNORECASE))
+        entries, seen = [], set()
+        for entry in result.get("terms") or []:
+            if not isinstance(entry, dict) or (foreign_only and entry.get("foreign") is not True):
+                continue
+            term, definition = str(entry.get("term", "")).strip(), str(entry.get("definition", "")).strip()
+            # „Vitamin A, D, E, K“ ist eine Aufzählung, kein Begriff.
+            if not term or not definition or "," in term or term.casefold() in seen or term.casefold() in known:
+                continue
+            seen.add(term.casefold())
+            entries.append({"term": term[:200], "definition": definition[:800], "example": str(entry.get("example", "")).strip()[:400]})
+        entries = entries[: ai_prompts.CARD_COPY_BATCH]
+        if not entries:
+            if body.excludeTerms:
+                return {"reply": "", "actions": []}
+            raise HTTPException(status_code=502, detail="AI did not find matching terms in the attachment; please try again")
+        reply = (f"{len(entries)} Begriffe aus dem Dokument für {subject}." if language == "German"
+                 else f"{len(entries)} terms from the document for {subject}.")
+        return {"reply": reply, "actions": [{"type": "create_term_subject" if is_new else "add_terms", "subjectName": subject, "termEntries": entries}]}
     if explicit and attached:
         # Karten aus einer PDF oder einem Foto: übernehmen statt neu erfinden, ohne feste Anzahl.
         route, _, _, action, path = explicit
@@ -616,6 +668,10 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
     prompt = ai_prompts.agent_plan(language, body.mode, body.sourceLanguage, body.targetLanguage, decks, folders, body.message,
                                    calendar_entries, body.today or "", exclude_terms, term_subjects, body.revisePlan or "")
     plan = sanitize_agent_plan(execute_ai(request, db, account, [{"text": prompt}, *attached], AGENT_PLAN_SCHEMA))
+    if attached and not plan["actions"] and not body.excludeTerms and not body.revisePlan:
+        # Mit Anhang gibt es fast immer etwas zu übernehmen: Ein leerer Vorschlag war meist ein Aussetzer. Einmal nachfragen.
+        print("[TutorAgent][plan] empty plan with attachment, asking again", flush=True)
+        plan = sanitize_agent_plan(execute_ai(request, db, account, [{"text": prompt}, *attached], AGENT_PLAN_SCHEMA))
     plan = drop_unknown_deck_actions(plan, body.decks)
     plan = canonical_folder_names(plan, body.vocabularyFolders)
     if requested_count is not None:

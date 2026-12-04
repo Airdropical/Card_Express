@@ -64,3 +64,22 @@ def existing_deck_cards(count: int, language: str, deck_name: str, user_instruct
         + "Keep the cards precise, curricular, varied, and non-duplicative. Do not claim the cards are saved. Return only the required JSON. User instruction: "
         + user_instruction
     )
+
+
+def terms_from_material(language: str, subject: str, user_instruction: str, exclude_terms: str = "") -> str:
+    """Begriffe für ein Fach aus angehängtem Material (PDF, Foto). Das Backend filtert danach (z. B. nur Fremdwörter)."""
+    return (
+        f'Build a glossary for the subject "{subject}" from the attached material, in {language}. '
+        "Read the WHOLE material from the first to the last page, including lists of examples, substances, minerals and illnesses. "
+        "List EVERY subject-specific term that appears in it, each only once (variants such as 'Vitamin A, D, E' count as one term 'Vitamine'), in the order it first appears: technical terms, substances, "
+        "chemical elements, processes, illnesses and other words a learner might have to look up. Be exhaustive: several pages usually "
+        "contain 20 to 60 such terms. Skip only everyday words (like Wasser, Brot, Auto). "
+        "For each term set 'foreign' to true if the word or its main part comes from Latin, Greek or another foreign language "
+        "(for example Osmose, Thrombozyten, Kalium, essentiell, Mitochondrium; also names of chemical elements of Latin or Greek origin and "
+        "compounds whose main part is foreign, like Kaliumsalz), and false for native German words and compounds "
+        "(for example Wurzel, Zellwand, Sonnenlicht, Stoffwechsel). "
+        "Give a short, correct definition in plain words (use the material's explanation when it has one) and, if the material gives one, a short example. "
+        f"Return at most {CARD_COPY_BATCH} terms. "
+        + ("These terms were already taken over and must not be repeated; return an empty list when none are left:\n" + exclude_terms + "\n" if exclude_terms else "")
+        + "Return only the required JSON. The learner asked: " + user_instruction
+    )
