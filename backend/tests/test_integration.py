@@ -333,16 +333,21 @@ def test_math_task_adapts_and_check_records_strengths(client, database, monkeypa
     headers = sign_in(client, "apple-math")
     prompts = []
 
-    def fake(parts, schema):
+    def fake(parts, schema, temperature=None):
         prompts.append(parts[0]["text"])
         if "correct" in schema["properties"]:
             return gemini_reply({"correct": False, "score": 0.5, "feedback": "Fast", "firstErrorStep": 2, "mistakeSkill": "Vorzeichen"}), "primary-flash-lite"
-        return gemini_reply({"question": "Löse 2x + 3 = 7", "hint": "Erst subtrahieren", "solutionSteps": ["2x = 4", "x = 2"], "finalAnswer": "x = 2"}), "primary-flash-lite"
+        return gemini_reply({"question": "Löse $2x + 3 = 7$", "formula": "$2x + 3 = 7$", "hint": "Erst subtrahieren",
+                             "steps": [{"explanation": "3 abziehen", "formula": "2x = 4"}, {"explanation": "durch 2 teilen", "formula": "$x = 2$"}, "nur Text"],
+                             "finalAnswer": "$x = 2$"}), "primary-flash-lite"
 
     monkeypatch.setattr(ai_client, "call_gemini", fake)
     base = {"level": "middle", "topic": "linear_equations", "topicName": "Lineare Gleichungen"}
     task = client.post("/api/v1/math/task", json=base, headers=headers).json()
     assert task["difficulty"] == 2 and task["finalAnswer"] == "x = 2" and "Difficulty 2" in prompts[-1]
+    assert task["formula"] == "2x + 3 = 7" and task["steps"][1] == {"explanation": "durch 2 teilen", "formula": "x = 2"}
+    assert task["steps"][2] == {"explanation": "nur Text", "formula": ""}
+    assert task["solutionSteps"][0] == "3 abziehen $2x = 4$"  # ältere App-Versionen
 
     check = {**base, "difficulty": 2, "question": task["question"], "referenceSteps": task["solutionSteps"], "referenceAnswer": "x = 2", "steps": ["2x = 10", "x = 5"], "answer": "x = 5"}
     result = client.post("/api/v1/math/check", json=check, headers=headers).json()

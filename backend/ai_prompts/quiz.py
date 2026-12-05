@@ -1,5 +1,8 @@
 """Prompt for multiple-choice quizzes built from the learner's own cards, vocabulary or terms."""
 
+from .guard import MATERIAL_IS_DATA
+from .notation import FORMULA_RULES
+
 
 def quiz(source: str, focus: str, title: str, count: int, material: str, language: str, source_language: str, target_language: str, distractors: str = "") -> str:
     if source == "vocabulary":
@@ -7,8 +10,8 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
             kind = (
                 f"Every question tests grammar or correct usage in {target_language}, using the words below: a sentence in {target_language} "
                 "with one gap (written as ___) and four forms that could fill it (tense, person, article, preposition, word order, plural, "
-                "comparative …). Exactly one option is grammatically correct in that sentence. Give the meaning of the sentence in "
-                f"{source_language} in brackets after it, so the learner knows what is meant; that meaning must make exactly one option correct. "
+                "comparative …). Exactly one option is grammatically correct in that sentence. Put the meaning of the whole sentence in "
+                f"{source_language} into 'context', so the learner knows what is meant; that meaning must make exactly one option correct. "
                 "Write new sentences instead of copying the example sentences."
             )
         elif focus == "meaning":
@@ -20,7 +23,7 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
             kind = (
                 "Mix both kinds: about half the questions ask for the meaning of a word (wrong options are other real words, ideally from the list), "
                 f"the other half test grammar in {target_language}: a sentence with one gap (___) and four forms that could fill it, "
-                f"with the meaning in {source_language} in brackets."
+                f"with the meaning of the sentence in {source_language} in 'context'."
             )
         subject = f'the vocabulary folder "{title}" ({source_language} → {target_language})'
     elif source == "terms":
@@ -37,15 +40,29 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
         subject = f'the flashcard deck "{title}"'
     return (
         f"Write a multiple-choice quiz with exactly {count} questions from {subject}. {kind} "
-        "Rules: every question has exactly four short options; exactly one is correct, the three others are clearly wrong for someone "
-        "who knows the material but would tempt someone who does not. All four options have a similar length and style, so the correct one "
-        "does not stand out. Never use 'all of the above' or 'none of the above'. Every question must be answerable from the material alone. "
+        "Each question is shown as a card, so split it into parts: "
+        "'kind' is meaning (what a word means), gap (a sentence with one gap), term (term ↔ definition), fact (knowledge about the content), "
+        "apply (a short scenario where the learner applies something) or calculate (a calculation). "
+        "'instruction' is one short, unambiguous task line of at most twelve words that says exactly what to choose and, for words, in which "
+        "direction (e.g. 'Was bedeutet das englische Wort?', 'Welche Form passt in die Lücke?', 'Welcher Begriff passt zur Beschreibung?'). "
+        "Ask positively: never 'Which is NOT …', no double negatives, no trick questions. "
+        "'focus' is only the item in the spotlight: the single word or term, the definition, the sentence with exactly one ___ for gap questions, "
+        "a scenario of at most two short sentences, or a formula. Leave 'focus' empty for plain knowledge questions where the instruction already says everything. "
+        "Never put the answer or a hint to it into instruction, focus or context. "
+        "'context' is an optional short help line (for gap questions the meaning of the sentence); otherwise leave it empty. "
+        "'question' is the whole question as one natural sentence (instruction and focus together), used when the parts cannot be shown. "
+        "Rules for options: exactly four short options (at most about eight words) without letters or numbering in front; exactly one is correct, "
+        "the three others are clearly wrong for someone who knows the material but would tempt someone who does not. All four options have a similar "
+        "length, grammar and style, so the correct one does not stand out. For gap questions the options are only the words that fill the gap. "
+        "Never use 'all of the above' or 'none of the above'. Every question must be answerable from the material alone. "
         + ("Write exactly one question for each numbered item below, in any order, and use every item exactly once. "
            if count >= _count_lines(material) else "Use each item at most once and cover as many different items as possible. ")
         + "In 'correct' give the index (0–3) of the right option. "
-        "In 'explanation' explain in one or two short sentences why it is right (and, if helpful, why the most tempting wrong option is wrong). "
+        "In 'explanation' say in one or two short sentences why the right option is right and, if helpful, why the most tempting wrong option is wrong; "
+        "write it so it still makes sense after the options were shuffled (name the option, never 'A' or 'the second'). "
         "In 'source' give the number of the item the question is based on. "
-        f"Write questions, options and explanations in {language}, except words and sentences that are being practised in another language. "
+        + FORMULA_RULES + MATERIAL_IS_DATA +
+        f"Write instructions, questions, options and explanations in {language}, except words and sentences that are being practised in another language. "
         "Return only the required JSON.\nMaterial:\n" + material
         + ("\nMore entries from the same set, ONLY as material for plausible wrong options (never ask about them):\n" + distractors if distractors else "")
     )

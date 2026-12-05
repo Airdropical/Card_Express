@@ -212,14 +212,19 @@ QUIZ_SCHEMA = {
     "properties": {"questions": {"type": "ARRAY", "items": {
         "type": "OBJECT",
         "properties": {
-            "question": {"type": "STRING"},
+            "kind": {"type": "STRING", "enum": ["meaning", "gap", "term", "fact", "apply", "calculate"],
+                     "description": "meaning = what a word means; gap = sentence with ___; term = term ↔ definition; fact = knowledge; apply = short scenario; calculate = maths"},
+            "instruction": {"type": "STRING", "description": "Short, unambiguous task line, e.g. 'Welche Übersetzung passt?'"},
+            "focus": {"type": "STRING", "description": "The item in the spotlight: one word, one term, one sentence with ___, a short scenario or a formula in $…$. Empty for plain knowledge questions."},
+            "context": {"type": "STRING", "description": "Optional help line, e.g. the meaning of the gap sentence. Never the answer."},
+            "question": {"type": "STRING", "description": "The whole question as one sentence (instruction + focus)."},
             "options": {"type": "ARRAY", "items": {"type": "STRING"}},
             "correct": {"type": "INTEGER"},
             "explanation": {"type": "STRING"},
             "source": {"type": "INTEGER"},
         },
-        "required": ["question", "options", "correct", "explanation"],
-        "propertyOrdering": ["question", "options", "correct", "explanation", "source"],
+        "required": ["kind", "instruction", "question", "options", "correct", "explanation"],
+        "propertyOrdering": ["kind", "instruction", "focus", "context", "question", "options", "correct", "explanation", "source"],
     }}},
     "required": ["questions"],
 }
@@ -228,7 +233,26 @@ EVALUATION_SCHEMA = {"type": "OBJECT", "properties": {"rating": {"type": "STRING
 REPLY_SCHEMA = {"type": "OBJECT", "properties": {"reply": {"type": "STRING"}}, "required": ["reply"]}
 SUMMARY_SCHEMA = {"type": "OBJECT", "properties": {"summary": {"type": "STRING"}}, "required": ["summary"]}
 VOCABULARY_DRAFT_SCHEMA = {"type": "OBJECT", "properties": {"term": {"type": "STRING"}, "translation": {"type": "STRING"}, "pronunciation": {"type": "STRING"}, "example": {"type": "STRING"}, "synonyms": {"type": "ARRAY", "items": {"type": "STRING"}}, "difficulty": {"type": "INTEGER"}}, "required": ["term", "translation", "pronunciation"]}
-MATH_TASK_SCHEMA = {"type": "OBJECT", "properties": {"question": {"type": "STRING"}, "hint": {"type": "STRING"}, "solutionSteps": {"type": "ARRAY", "items": {"type": "STRING"}}, "finalAnswer": {"type": "STRING"}}, "required": ["question", "solutionSteps", "finalAnswer"]}
+MATH_TASK_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "question": {"type": "STRING", "description": "The task in words; formulas in $…$."},
+        "formula": {"type": "STRING", "description": "The central expression or equation of the task in LaTeX without dollar signs, or empty."},
+        "hint": {"type": "STRING"},
+        "steps": {"type": "ARRAY", "items": {
+            "type": "OBJECT",
+            "properties": {
+                "explanation": {"type": "STRING", "description": "What happens in this step, in words, at most one short sentence."},
+                "formula": {"type": "STRING", "description": "The calculation of this step in LaTeX without dollar signs, or empty."},
+            },
+            "required": ["explanation", "formula"],
+            "propertyOrdering": ["explanation", "formula"],
+        }},
+        "finalAnswer": {"type": "STRING", "description": "The result in LaTeX without dollar signs, e.g. x = \\frac{3}{4}."},
+    },
+    "required": ["question", "steps", "finalAnswer"],
+    "propertyOrdering": ["question", "formula", "hint", "steps", "finalAnswer"],
+}
 MATH_CHECK_SCHEMA = {"type": "OBJECT", "properties": {"correct": {"type": "BOOLEAN"}, "score": {"type": "NUMBER"}, "feedback": {"type": "STRING"}, "firstErrorStep": {"type": "INTEGER"}, "mistakeSkill": {"type": "STRING"}}, "required": ["correct", "score", "feedback"]}
 AGENT_PLAN_SCHEMA = {
     "type": "OBJECT",

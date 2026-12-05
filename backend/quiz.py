@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import random
+import re
 from typing import Any, Optional
 
 MAX_ITEMS_IN_PROMPT = 80
 MIN_QUESTIONS = 3
+KINDS = {"meaning", "gap", "term", "fact", "apply", "calculate"}
+_OPTION_LABEL = re.compile(r"^\s*(?:[A-Da-d]|[1-4])[\).:]\s+")
 
 
 def pick_items(items: list[dict[str, Any]], rng: Optional[random.Random] = None) -> list[tuple[int, dict[str, Any]]]:
@@ -42,7 +45,10 @@ def clean(raw: Any, count: int, item_count: int, rng: Optional[random.Random] = 
         if not isinstance(entry, dict):
             continue
         question = str(entry.get("question", "")).strip()
-        options = [str(option).strip() for option in entry.get("options") or [] if str(option).strip()]
+        if not question:
+            question = " ".join(part for part in (str(entry.get("instruction", "")).strip(), str(entry.get("focus", "")).strip()) if part)
+        # „A) …“ vor einer Option entfernen: Die App setzt eigene Buchstaben davor.
+        options = [_OPTION_LABEL.sub("", str(option)).strip() for option in entry.get("options") or [] if str(option).strip()]
         correct = entry.get("correct")
         if not question or len(options) != 4 or not isinstance(correct, int) or not 0 <= correct < 4:
             continue
@@ -54,7 +60,20 @@ def clean(raw: Any, count: int, item_count: int, rng: Optional[random.Random] = 
         right = options[correct]
         rng.shuffle(options)
         source = entry.get("source")
+        kind = str(entry.get("kind", "")).strip().lower()
+        focus = str(entry.get("focus", "")).strip()[:400]
+        instruction = str(entry.get("instruction", "")).strip()[:200] or question
+        context = str(entry.get("context", "")).strip()[:300]
+        if kind == "gap" and "___" not in focus:
+            # Lücke ohne Lückensatz: als normale Frage zeigen, sonst sähe man eine Lücke ohne Satz.
+            kind = "fact" if "___" not in question else "gap"
+            if kind == "gap":
+                focus = question[:400]
         result.append({
+            "kind": kind if kind in KINDS else "fact",
+            "instruction": instruction,
+            "focus": focus,
+            "context": context if _key(context) not in {_key(right)} else "",
             "question": question[:600],
             "options": [option[:300] for option in options],
             "correct": options.index(right),

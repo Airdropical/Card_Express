@@ -336,13 +336,44 @@ def math_task(body: MathTaskRequest, request: Request, account: Account = Depend
     weaknesses = ", ".join(dict.fromkeys(summary["recentMistakes"]))[:300]
     avoid = " | ".join(question[:200] for question in body.recentQuestions)
     prompt = ai_prompts.math_task(body.level, body.topicName, difficulty, language_name(body.language), weaknesses, avoid)
-    result = execute_ai(request, db, account, [{"text": prompt}], MATH_TASK_SCHEMA)
+    # Niedrige Temperatur: Formeln und Rechenwege werden damit deutlich verlässlicher.
+    result = execute_ai(request, db, account, [{"text": prompt}], MATH_TASK_SCHEMA, temperature=0.3)
     question = str(result.get("question", "")).strip()
-    steps = [str(step).strip() for step in result.get("solutionSteps") or [] if str(step).strip()][:20]
-    answer = str(result.get("finalAnswer", "")).strip()
+    structured = math_steps(result.get("steps"))
+    answer = strip_dollars(str(result.get("finalAnswer", "")))
     if not question or not answer:
         raise HTTPException(status_code=502, detail="AI did not create a usable exercise; please try again")
-    return {"question": question, "hint": str(result.get("hint", "")).strip(), "solutionSteps": steps, "finalAnswer": answer, "difficulty": difficulty}
+    return {
+        "question": question,
+        "formula": strip_dollars(str(result.get("formula", ""))),
+        "hint": str(result.get("hint", "")).strip(),
+        "steps": structured,
+        # Für ältere App-Versionen und die Prüfung: jeder Schritt als eine Zeile.
+        "solutionSteps": [" ".join(part for part in (step["explanation"], f"${step['formula']}$" if step["formula"] else "") if part) for step in structured],
+        "finalAnswer": answer,
+        "difficulty": difficulty,
+    }
+
+
+def strip_dollars(value: str) -> str:
+    """Formeln kommen ohne Dollarzeichen; die KI setzt sie trotzdem manchmal."""
+    text = value.strip()
+    while text.startswith("$") and text.endswith("$") and len(text) >= 2:
+        text = text[1:-1].strip()
+    return text[:400]
+
+
+def math_steps(raw: Any) -> list[dict[str, str]]:
+    steps = []
+    for entry in raw if isinstance(raw, list) else []:
+        if isinstance(entry, dict):
+            explanation = str(entry.get("explanation", "")).strip()[:300]
+            formula = strip_dollars(str(entry.get("formula", "")))
+        else:
+            explanation, formula = str(entry).strip()[:300], ""
+        if explanation or formula:
+            steps.append({"explanation": explanation, "formula": formula})
+    return steps[:20]
 
 
 @app.post("/api/v1/math/check")
@@ -351,7 +382,7 @@ def math_check(body: MathCheckRequest, request: Request, account: Account = Depe
     steps = "\n".join(f"{index}. {step[:300]}" for index, step in enumerate((s for s in body.steps if s.strip()), start=1))
     reference = "\n".join(step[:300] for step in body.referenceSteps)
     prompt = ai_prompts.math_check(body.level, body.topicName, body.question, reference, body.referenceAnswer, steps, body.answer, language_name(body.language))
-    result = execute_ai(request, db, account, [{"text": prompt}], MATH_CHECK_SCHEMA)
+    result = execute_ai(request, db, account, [{"text": prompt}], MATH_CHECK_SCHEMA, temperature=0.2)
     try:
         score = max(0.0, min(1.0, float(result.get("score", 0))))
     except (TypeError, ValueError):
@@ -552,7 +583,9 @@ def tutor(body: TutorRequest, request: Request, account: Account = Depends(curre
         body.message,
         requests_translation_help(body.message, body.sourceLanguage),
     )
-    return execute_ai(request, db, account, [{"text": prompt}, *attachment_parts(body)], REPLY_SCHEMA)
+    # Im freien Gespräch etwas weniger Zufall: Rechenwege und Formeln werden damit deutlich sauberer.
+    temperature = 0.5 if body.mode == "chat" else None
+    return execute_ai(request, db, account, [{"text": prompt}, *attachment_parts(body)], REPLY_SCHEMA, temperature=temperature)
 
 
 def explicit_card_request(body: AgentPlanRequest, language: str) -> Optional[tuple[str, str, int, dict[str, Any], list[str]]]:

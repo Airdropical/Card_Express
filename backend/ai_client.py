@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import secrets
 import urllib.error
@@ -166,6 +167,63 @@ def call_gemini(parts: list[dict[str, Any]], schema: dict[str, Any], temperature
     raise HTTPException(status_code=503, detail="AI service is temporarily unavailable")
 
 
+# LaTeX-Befehle, die mit einem gültigen JSON-Escape beginnen (\frac → Seitenvorschub + „rac“, \times → Tab + „imes“).
+_ESCAPE_WORDS = {
+    "n": {"eq", "e", "abla", "ot", "u", "eg", "i", "ewline", "leq", "geq"},
+    "t": {"imes", "ext", "an", "heta", "au", "o", "ilde", "riangle", "extbf", "extit", "frac", "op"},
+    "r": {"ight", "ho", "m", "ightarrow", "angle", "ceil", "floor"},
+}
+_ESCAPE = re.compile(r'\\(\\|"|/|u[0-9a-fA-F]{4}|[a-zA-Z]+|.)', re.S)
+
+
+def repair_latex_escapes(raw: str) -> str:
+    """Gemini schreibt LaTeX in JSON manchmal mit einfachem Backslash. Dann wäre \\sqrt ungültiges JSON
+    und \\frac ein Steuerzeichen. Solche Backslashes werden verdoppelt; echte Escapes wie \\n vor Text bleiben."""
+    def fix(match: re.Match[str]) -> str:
+        token = match.group(1)
+        if token in {"\\", '"', "/"} or (token[0] == "u" and len(token) == 5 and re.fullmatch(r"u[0-9a-fA-F]{4}", token)):
+            return match.group(0)
+        head, rest = token[0], token[1:]
+        if head in "fb" and rest:
+            return "\\\\" + token
+        if head in _ESCAPE_WORDS:
+            return "\\\\" + token if rest in _ESCAPE_WORDS[head] else match.group(0)
+        if head in "fb":
+            return match.group(0)
+        return "\\\\" + token
+    return _ESCAPE.sub(fix, raw)
+
+
+# Kyrillische Zeichen, die wie lateinische aussehen; in Formeln schreibt die KI sie gelegentlich (сin statt sin).
+_LOOKALIKES = str.maketrans("аеорсухіАЕОРСХКМТВН", "aeopcyxiAEOPCXKMTBH")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_NON_COMMAND = re.compile(r"\\+(?=[^\x00-\x7f])")
+
+
+def tidy_ai_text(value: Any) -> Any:
+    """Steuerzeichen entfernen und verwechselbare Buchstaben in $…$-Formeln vereinheitlichen; Text außerhalb bleibt unverändert."""
+    if isinstance(value, str):
+        text = _CONTROL.sub("", value)
+        if "$" not in text:
+            return text
+        # „$$…$$$“: ein überzähliges Dollarzeichen würde alle folgenden Formeln verschieben.
+        text = re.sub(r"\${3,}", "$$", text)
+        # Nur innerhalb von Formeln: Backslash vor einem Unicode-Zeichen (\√, \±) ist kein Befehl.
+        parts, inside, result = re.split(r"(\$\$|\$)", text), None, []
+        for part in parts:
+            if part in ("$", "$$"):
+                inside = part if inside is None else (None if part == inside else inside)
+            elif inside is not None:
+                part = _NON_COMMAND.sub("", part).translate(_LOOKALIKES)
+            result.append(part)
+        return "".join(result)
+    if isinstance(value, list):
+        return [tidy_ai_text(item) for item in value]
+    if isinstance(value, dict):
+        return {key: tidy_ai_text(item) for key, item in value.items()}
+    return value
+
+
 def parse_gemini_output(response: dict[str, Any]) -> dict[str, Any]:
     """Extract the structured JSON object from a raw API response."""
     candidates = response.get("candidates") or []
@@ -177,12 +235,12 @@ def parse_gemini_output(response: dict[str, Any]) -> dict[str, Any]:
     if not output:
         raise HTTPException(status_code=502, detail="AI returned no usable response")
     try:
-        result = json.loads(output)
+        result = json.loads(repair_latex_escapes(output))
     except json.JSONDecodeError:
         raise HTTPException(status_code=502, detail="AI returned an invalid structured response")
     if not isinstance(result, dict):
         raise HTTPException(status_code=502, detail="AI returned an invalid structured response")
-    return result
+    return tidy_ai_text(result)
 
 
 def execute_ai(request: Request, db: Session, account: Account, parts: list[dict[str, Any]], schema: dict[str, Any], temperature: float | None = None) -> dict[str, Any]:

@@ -1,5 +1,7 @@
 """Prompt for the daily tests the tutor writes from existing cards."""
 
+from .guard import MATERIAL_IS_DATA
+
 
 def daily_test(kind: str, title: str, count: int, material: str) -> str:
     purpose = (
@@ -12,5 +14,5 @@ def daily_test(kind: str, title: str, count: int, material: str) -> str:
         "Write in the language the cards are written in. Do not copy the card questions word for word: rephrase them, ask for the reverse direction, "
         "combine two related cards, or ask for an application or a short explanation. Every question must be answerable from the cards alone; "
         "do not introduce facts that are not in them. Keep answers short and precise. Cover different cards rather than repeating one. "
-        "Return only the required JSON.\nStudy cards:\n" + material
+        + MATERIAL_IS_DATA + "Return only the required JSON.\nStudy cards:\n" + material
     )

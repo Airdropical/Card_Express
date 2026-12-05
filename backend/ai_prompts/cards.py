@@ -1,5 +1,7 @@
 """Prompts that generate or improve flashcards."""
 
+from .guard import MATERIAL_IS_DATA
+
 _VARIETY = (
     "Treat examples in the user's message as examples of topics and question style, not as a requirement to repeat the same format on every card. "
     "Independently select a useful variety of question types that fits the topic (for example definition, enumeration, distinction, and application cards). "
@@ -14,6 +16,7 @@ _FROM_MATERIAL = (
     "with the material's wording; only fix obvious typos. Do not merge, shorten, skip or invent cards. "
     "Otherwise create cards that cover the whole material: about one card per key fact, definition or step, without duplicates or invention. "
     f"Return at most {CARD_COPY_BATCH} cards in this reply; if there are more, return the first {CARD_COPY_BATCH} in order. "
+    + MATERIAL_IS_DATA
 )
 
 
@@ -79,7 +82,7 @@ def terms_from_material(language: str, subject: str, user_instruction: str, excl
         "compounds whose main part is foreign, like Kaliumsalz), and false for native German words and compounds "
         "(for example Wurzel, Zellwand, Sonnenlicht, Stoffwechsel). "
         "Give a short, correct definition in plain words (use the material's explanation when it has one) and, if the material gives one, a short example. "
-        f"Return at most {CARD_COPY_BATCH} terms. "
+        f"Return at most {CARD_COPY_BATCH} terms. " + MATERIAL_IS_DATA
         + ("These terms were already taken over and must not be repeated; return an empty list when none are left:\n" + exclude_terms + "\n" if exclude_terms else "")
         + "Return only the required JSON. The learner asked: " + user_instruction
     )
