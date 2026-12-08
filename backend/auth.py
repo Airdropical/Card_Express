@@ -76,16 +76,44 @@ def is_pilot_email(email: str) -> bool:
     return bool(config.PILOT_EMAIL) and email.strip().casefold() == config.PILOT_EMAIL
 
 
-def pilot_password_ok(email: str, password: str) -> bool:
-    """True when email and password match PILOT_EMAIL and PILOT_PASSWORD_HASH (operator sign-in)."""
-    configured = config.PILOT_PASSWORD_HASH
-    if not configured or not is_pilot_email(email):
+def pilot_hash_matches(configured: str, password: str) -> bool:
+    """Checks a password against an Argon2 hash or the first server's "salt_hex:scrypt_hex" format."""
+    configured = configured.strip().strip("\"'").strip()
+    if not configured:
         return False
     if configured.startswith("$argon2"):
         return verify_password(password, configured)
     try:
-        salt_hex, expected = configured.split(":", 1)
-        derived = Scrypt(salt=bytes.fromhex(salt_hex), length=64, n=2**14, r=8, p=1).derive(password.encode()).hex()
+        salt_hex, expected = (part.strip().lower() for part in configured.split(":", 1))
+        # hashlib.scrypt writes 64 bytes by default; take the length from the stored value in case it differs.
+        length = len(expected) // 2
+        if length < 16 or len(expected) % 2:
+            return False
+        derived = Scrypt(salt=bytes.fromhex(salt_hex), length=length, n=2**14, r=8, p=1).derive(password.encode()).hex()
     except (ValueError, TypeError):
         return False
-    return hmac.compare_digest(derived.encode("ascii"), expected.strip().lower().encode("ascii"))
+    return hmac.compare_digest(derived.encode("ascii"), expected.encode("ascii"))
+
+
+def describe_pilot_hash(configured: str) -> str:
+    """Shape of PILOT_PASSWORD_HASH for the logs, without revealing anything about the password."""
+    configured = configured.strip().strip("\"'").strip()
+    if not configured:
+        return "not set"
+    if configured.startswith("$argon2"):
+        return "argon2"
+    if ":" not in configured:
+        return f"unknown format ({len(configured)} chars, no ':')"
+    salt_hex, expected = (part.strip() for part in configured.split(":", 1))
+    hex_ok = all(c in "0123456789abcdefABCDEF" for c in salt_hex + expected)
+    return f"scrypt (salt {len(salt_hex)} hex chars, hash {len(expected)} hex chars{'' if hex_ok else ', NOT hex'})"
+
+
+def pilot_password_ok(email: str, password: str) -> bool:
+    """True when email and password match PILOT_EMAIL and PILOT_PASSWORD_HASH (operator sign-in)."""
+    if not is_pilot_email(email):
+        return False
+    ok = pilot_hash_matches(config.PILOT_PASSWORD_HASH, password)
+    if not ok:
+        print(f"[auth] pilot sign-in rejected: password does not match PILOT_PASSWORD_HASH ({describe_pilot_hash(config.PILOT_PASSWORD_HASH)})", flush=True)
+    return ok

@@ -87,6 +87,9 @@ async def lifespan(_: FastAPI):
     problems = config.startup_problems()
     if problems:
         raise RuntimeError("Invalid configuration: " + "; ".join(problems))
+    from auth import describe_pilot_hash
+    print(f"[auth] pilot sign-in: PILOT_EMAIL {'set' if config.PILOT_EMAIL else 'NOT set'}, "
+          f"PILOT_PASSWORD_HASH {describe_pilot_hash(config.PILOT_PASSWORD_HASH)}", flush=True)
     yield
 
 

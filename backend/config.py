@@ -41,8 +41,8 @@ REGISTRATION_INVITE_CODE = os.environ.get("REGISTRATION_INVITE_CODE", "")
 # PILOT_PASSWORD_HASH is either "salt_hex:scrypt_hex" (old format) or an Argon2 hash ("$argon2id$…").
 # This address always gets in with that password, even without an account or invite code,
 # and is exempt from the AI limits like AI_UNLIMITED_ACCOUNT_EMAIL.
-PILOT_EMAIL = _text("PILOT_EMAIL").casefold()
-PILOT_PASSWORD_HASH = _text("PILOT_PASSWORD_HASH")
+PILOT_EMAIL = _text("PILOT_EMAIL").strip("\"'").strip().casefold()
+PILOT_PASSWORD_HASH = _text("PILOT_PASSWORD_HASH").strip("\"'").strip()
 
 # Sign in with Apple. The bundle id is the audience of the identity tokens the app sends.
 APPLE_BUNDLE_ID = _text("APPLE_BUNDLE_ID", "de.codex.lernkarten")

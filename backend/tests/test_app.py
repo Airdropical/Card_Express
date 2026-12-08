@@ -236,3 +236,13 @@ def test_pilot_password_accepts_old_scrypt_and_argon2_hashes(monkeypatch):
     assert is_unlimited(Acc())
     monkeypatch.setattr(config, "PILOT_EMAIL", "")
     assert not is_unlimited(Acc())
+
+
+def test_pilot_hash_tolerates_quotes_and_reports_shape():
+    import auth
+
+    stored = auth.hash_password("pilot-password-123")
+    assert auth.pilot_hash_matches(f'"{stored}"', "pilot-password-123")
+    assert auth.describe_pilot_hash(stored) == "argon2"
+    assert auth.describe_pilot_hash("") == "not set"
+    assert "no ':'" in auth.describe_pilot_hash("abcdef")
