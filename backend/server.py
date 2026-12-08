@@ -329,6 +329,15 @@ def notes_sync_endpoint(body: notes_sync.NotesSyncRequest, request: Request, res
     return notes_sync.sync(db, account, body)
 
 
+@app.post("/api/v1/notes/terms/sync")
+def notes_terms_sync_endpoint(body: notes_sync.TermsSyncRequest, request: Request, response: Response,
+                              account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    """Notizen app: saved terms (word + book title), same two-way scheme as the notes."""
+    response.headers["Cache-Control"] = "no-store"
+    fail_rate_limit(db, request, "notes-terms-sync", limit=60, window_seconds=60, subject=str(account.id), by_ip=False)
+    return notes_sync.sync_terms(db, account, body)
+
+
 @app.get("/api/v1/math/profile")
 def math_profile(response: Response, account: Account = Depends(current_account), db: Session = Depends(get_db)):
     """Strengths and weaknesses per topic, from the learner's checked exercises."""

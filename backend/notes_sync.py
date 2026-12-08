@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from db import Account, SyncedNote, SyncedNoteFolder, utcnow
+from db import Account, SavedTerm, SyncedNote, SyncedNoteFolder, utcnow
 
 MAX_RICH_DATA_CHARS = 2_000_000  # base64; about 1.5 MB per note document
 
@@ -186,3 +186,67 @@ def sync(db: Session, account: Account, body: NotesSyncRequest) -> dict[str, Any
     result = changes_since(db, account, since)
     result["cursor"] = now.isoformat()
     return result
+
+
+# --- Gespeicherte Begriffe ("Teilen → Als Begriff speichern") ---------------------------------------------
+# Eigener Abgleich mit eigenem Cursor: Eine App, die ihn noch nicht kennt, gleicht ihre Notizen unverändert ab.
+
+
+class TermIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: UUID
+    word: str = Field(min_length=1, max_length=300)
+    source: Optional[str] = Field(default=None, max_length=300)
+    createdAt: datetime
+    updatedAt: datetime
+
+
+class TermsSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cursor: Optional[str] = Field(default=None, max_length=64)
+    terms: list[TermIn] = Field(default_factory=list, max_length=500)
+    removedTerms: list[UUID] = Field(default_factory=list, max_length=2_000)
+
+
+def sync_terms(db: Session, account: Account, body: TermsSyncRequest) -> dict[str, Any]:
+    since = _parse_cursor(body.cursor)
+    now = utcnow()
+    for item in body.terms:
+        row = db.get(SavedTerm, (account.id, item.id))
+        incoming = _aware(item.updatedAt)
+        if row is not None and (row.removed or _aware(row.updated_at) > incoming):
+            continue  # deleted elsewhere, or a newer edit from another device
+        if row is None:
+            row = SavedTerm(account_id=account.id, id=item.id)
+            db.add(row)
+        row.word = item.word.strip()
+        row.source = (item.source or "").strip() or None
+        row.created_at = _aware(item.createdAt)
+        row.updated_at = incoming
+        row.removed = False
+        row.changed_at = now
+    for term_id in body.removedTerms:
+        row = db.get(SavedTerm, (account.id, term_id))
+        if row is None:
+            row = SavedTerm(account_id=account.id, id=term_id, created_at=now, updated_at=now)
+            db.add(row)
+        row.removed = True
+        row.word = ""
+        row.source = None
+        row.changed_at = now
+    db.commit()
+
+    query = select(SavedTerm).where(SavedTerm.account_id == account.id)
+    query = query.where(SavedTerm.changed_at > since) if since is not None else query.where(SavedTerm.removed.is_(False))
+    rows = db.scalars(query.order_by(SavedTerm.changed_at)).all()
+    return {
+        "terms": [
+            {"id": str(row.id), "removed": True} if row.removed else
+            {"id": str(row.id), "word": row.word, "source": row.source,
+             "createdAt": _stamp(row.created_at), "updatedAt": _stamp(row.updated_at)}
+            for row in rows
+        ],
+        "cursor": now.isoformat(),
+    }

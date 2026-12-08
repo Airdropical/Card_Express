@@ -139,6 +139,23 @@ class SyncedNoteFolder(Base):
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
+class SavedTerm(Base):
+    """A word saved in the Notizen app ("Teilen → Als Begriff speichern"), grouped by its source (book title)."""
+
+    __tablename__ = "saved_terms"
+    __table_args__ = (Index("ix_saved_terms_account_changed", "account_id", "changed_at"),)
+
+    account_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    word: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    # Buchtitel; leer für Begriffe ohne Quelle (Safari, andere Apps).
+    source: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class MathAttempt(Base):
     """One checked maths exercise: what it was about, how hard, and how well it went."""
 

@@ -406,6 +406,26 @@ def test_notes_sync_between_two_devices(client):
     other = sign_in(client, "apple-notes-other")
     assert client.post("/api/v1/notes/sync", headers=other, json={}).json()["notes"] == []
 
+    # Gespeicherte Begriffe: eigener Abgleich, gleiche Regeln (neuere Bearbeitung gewinnt, Löschen bleibt gelöscht).
+    term_a, term_b = "44444444-4444-4444-4444-444444444444", "55555555-5555-5555-5555-555555555555"
+    t = client.post("/api/v1/notes/terms/sync", headers=headers, json={"terms": [
+        {"id": term_a, "word": " Osmose ", "source": "Biologie der Zelle", "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-01T10:00:00Z"},
+        {"id": term_b, "word": "domain", "source": "  ", "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-01T10:00:00Z"},
+    ]})
+    assert t.status_code == 200, t.text
+    by_word = {row["word"]: row for row in t.json()["terms"]}
+    assert by_word["Osmose"]["source"] == "Biologie der Zelle" and by_word["domain"]["source"] is None
+    # Older edit loses, newer edit (moved to another book) wins; then a delete reaches the other device.
+    client.post("/api/v1/notes/terms/sync", headers=headers, json={"terms": [
+        {"id": term_a, "word": "Osmose", "source": "Alt", "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-11-30T10:00:00Z"}]})
+    moved = client.post("/api/v1/notes/terms/sync", headers=headers, json={"terms": [
+        {"id": term_a, "word": "Osmose", "source": "Zellbiologie", "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-02T10:00:00Z"}]}).json()
+    deleted = client.post("/api/v1/notes/terms/sync", headers=headers, json={"cursor": moved["cursor"], "removedTerms": [term_b]}).json()
+    assert deleted["terms"] == [{"id": term_b, "removed": True}]
+    assert [(r["word"], r["source"]) for r in client.post("/api/v1/notes/terms/sync", headers=headers, json={}).json()["terms"]] == [("Osmose", "Zellbiologie")]
+    assert client.post("/api/v1/notes/terms/sync", headers=other, json={}).json()["terms"] == []
+    assert client.post("/api/v1/notes/terms/sync", headers=headers, json={"terms": [{"id": term_a, "word": "", "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-03T10:00:00Z"}]}).status_code == 422
+
 
 def test_note_subfolders_keep_their_parent(client):
     headers = sign_in(client, "apple-notes-subfolders")
