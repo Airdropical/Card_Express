@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import secrets
 import threading
@@ -9,7 +11,7 @@ from typing import Optional
 from uuid import UUID
 
 import jwt
-from argon2 import PasswordHasher
+from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from fastapi import Depends, Header, HTTPException
@@ -101,7 +103,16 @@ def describe_pilot_hash(configured: str) -> str:
     if not configured:
         return "not set"
     if configured.startswith("$argon2"):
-        return "argon2"
+        parts = configured.split("$")
+        try:
+            extract_parameters(configured)
+            salt, digest = (len(base64.b64decode(part + "=" * (-len(part) % 4))) for part in parts[4:6])
+        except (InvalidHashError, ValueError, binascii.Error):
+            return f"argon2, DAMAGED ({len(configured)} chars, expected 97)"
+        # check_pilot_hash.py --neu always writes a 16-byte salt and a 32-byte hash (97 chars).
+        if len(parts) != 6 or (salt, digest) != (16, 32):
+            return f"argon2, DAMAGED or foreign ({len(configured)} chars, salt {salt} B, hash {digest} B; expected 97, 16 B, 32 B)"
+        return f"argon2, intact ({len(configured)} chars)"
     if ":" not in configured:
         return f"unknown format ({len(configured)} chars, no ':')"
     salt_hex, expected = (part.strip() for part in configured.split(":", 1))

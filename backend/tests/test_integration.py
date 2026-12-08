@@ -382,7 +382,7 @@ def test_notes_sync_between_two_devices(client):
     # Device B starts from nothing and receives both notes with their folder.
     b = client.post("/api/v1/notes/sync", headers=headers, json={}).json()
     assert sorted(n["title"] for n in b["notes"]) == ["Osmose", "Zelle"]
-    assert b["folders"] == [{"id": folder_id, "name": "Bio", "createdAt": "2026-11-01T10:00:00Z", "parentID": None}]
+    assert b["folders"] == [{"id": folder_id, "name": "Bio", "createdAt": "2026-11-01T10:00:00Z", "parentID": None, "kind": None}]
     assert next(n for n in b["notes"] if n["id"] == first_id)["folderID"] == folder_id
 
     # B edits "Zelle" later and deletes "Osmose" for good.
@@ -420,6 +420,19 @@ def test_note_subfolders_keep_their_parent(client):
     assert folders["Zelle"]["parentID"] == subject
     assert folders["Bio"]["parentID"] is None
     assert folders["Kaputt"]["parentID"] is None
+    assert folders["Bio"]["kind"] is None
+
+    # Notebooks keep their kind.
+    notebook = "88888888-8888-8888-8888-888888888888"
+    client.post("/api/v1/notes/sync", headers=headers, json={"folders": [
+        {"id": notebook, "name": "Urlaub 2027", "kind": "notebook", "createdAt": "2026-11-01T10:00:00Z"},
+    ]})
+    # An older app version renames it without knowing the field: it stays a notebook.
+    client.post("/api/v1/notes/sync", headers=headers, json={"folders": [
+        {"id": notebook, "name": "Urlaub 2027 Italien", "createdAt": "2026-11-01T10:00:00Z"},
+    ]})
+    folders = {f["id"]: f for f in client.post("/api/v1/notes/sync", headers=headers, json={}).json()["folders"]}
+    assert (folders[notebook]["name"], folders[notebook]["kind"]) == ("Urlaub 2027 Italien", "notebook")
 
 
 def test_notes_sync_rejects_bad_input(client):

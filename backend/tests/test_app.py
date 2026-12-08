@@ -243,6 +243,7 @@ def test_pilot_hash_tolerates_quotes_and_reports_shape():
 
     stored = auth.hash_password("pilot-password-123")
     assert auth.pilot_hash_matches(f'"{stored}"', "pilot-password-123")
-    assert auth.describe_pilot_hash(stored) == "argon2"
+    assert auth.describe_pilot_hash(stored).startswith("argon2, intact")
+    assert "DAMAGED" in auth.describe_pilot_hash(stored[:60])
     assert auth.describe_pilot_hash("") == "not set"
     assert "no ':'" in auth.describe_pilot_hash("abcdef")

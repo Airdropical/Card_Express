@@ -132,6 +132,8 @@ class SyncedNoteFolder(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     # Unterordner (Fach → Thema): der übergeordnete Ordner, sonst leer.
     parent_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    # "notebook" für ein Notizbuch, sonst leer (gewöhnlicher Ordner).
+    kind: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

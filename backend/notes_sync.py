@@ -45,6 +45,7 @@ class FolderIn(BaseModel):
     id: UUID
     name: str = Field(default="", max_length=200)
     parentID: Optional[UUID] = None
+    kind: Optional[str] = Field(default=None, max_length=16)
     createdAt: datetime
 
 
@@ -128,6 +129,9 @@ def apply_changes(db: Session, account: Account, body: NotesSyncRequest, now: da
         row.name = item.name
         # Ein Ordner kann nicht in sich selbst liegen.
         row.parent_id = item.parentID if item.parentID != item.id else None
+        # Ältere App-Versionen kennen das Feld nicht; sie sollen ein Notizbuch nicht zum Ordner machen.
+        if "kind" in item.model_fields_set:
+            row.kind = item.kind
         row.created_at = _aware(item.createdAt)
         row.removed = False
         row.changed_at = now
@@ -139,6 +143,7 @@ def apply_changes(db: Session, account: Account, body: NotesSyncRequest, now: da
         row.removed = True
         row.name = ""
         row.parent_id = None
+        row.kind = None
         row.changed_at = now
 
 
@@ -167,7 +172,7 @@ def changes_since(db: Session, account: Account, since: Optional[datetime]) -> d
         "folders": [
             {"id": str(row.id), "removed": True} if row.removed else
             {"id": str(row.id), "name": row.name, "createdAt": _stamp(row.created_at),
-             "parentID": str(row.parent_id) if row.parent_id else None}
+             "parentID": str(row.parent_id) if row.parent_id else None, "kind": row.kind}
             for row in folder_rows
         ],
     }
