@@ -47,8 +47,9 @@ def token_usage(response: dict[str, Any]) -> tuple[int, int]:
 
 
 def is_unlimited(account: Account) -> bool:
-    """The operator account named in AI_UNLIMITED_ACCOUNT_EMAIL is exempt from all AI limits."""
-    return bool(config.AI_UNLIMITED_ACCOUNT_EMAIL) and account.email.strip().casefold() == config.AI_UNLIMITED_ACCOUNT_EMAIL
+    """The operator accounts (AI_UNLIMITED_ACCOUNT_EMAIL, PILOT_EMAIL) are exempt from all AI limits."""
+    email = account.email.strip().casefold()
+    return any(admin and email == admin for admin in (config.AI_UNLIMITED_ACCOUNT_EMAIL, config.PILOT_EMAIL))
 
 
 def daily_limit_for(account: Account) -> int:

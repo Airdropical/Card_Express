@@ -48,7 +48,7 @@ from agent_plan import (
     valid_cards,
 )
 from ai_client import daily_limit_for, execute_ai, is_unlimited, requests_in_last_day
-from auth import DUMMY_PASSWORD_HASH, current_account, hash_password, issue_token, verify_password
+from auth import DUMMY_PASSWORD_HASH, current_account, hash_password, issue_token, pilot_password_ok, verify_password
 from db import Account, Base, DeviceToken, GeneratedTest, MathAttempt, UserProfile, get_db, utcnow  # noqa: F401  (Base is re-exported for tooling)
 from middleware import BodyLimitAndSecurityHeadersMiddleware
 from profiles import validate_snapshot
@@ -159,9 +159,17 @@ def login(body: LoginCredentials, request: Request, db: Session = Depends(get_db
     # Use a dummy hash for unknown emails (and Apple-only accounts) to reduce timing-based account discovery.
     encoded_hash = account.password_hash if account is not None and account.password_hash else DUMMY_PASSWORD_HASH
     password_ok = verify_password(body.password, encoded_hash)
-    if account is None or not account.password_hash or not password_ok:
-        raise HTTPException(status_code=401, detail="Email or password is incorrect")
-    return session_response(account)
+    if account is not None and account.password_hash and password_ok:
+        return session_response(account)
+    # Operator sign-in with PILOT_EMAIL / PILOT_PASSWORD_HASH; creates the account on first use.
+    if pilot_password_ok(email, body.password):
+        if account is None:
+            account = Account(id=UUID(bytes=secrets.token_bytes(16), version=4), email=email, password_hash=hash_password(body.password))
+            db.add(account)
+            db.add(UserProfile(account_id=account.id, document=None, revision=0, updated_at=utcnow()))
+            db.commit()
+        return session_response(account)
+    raise HTTPException(status_code=401, detail="Email or password is incorrect")
 
 
 def account_for_apple_identity(db: Session, apple_sub: str, email: Optional[str]) -> Account:

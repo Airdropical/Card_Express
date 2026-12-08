@@ -208,3 +208,31 @@ def test_invalid_image_attachment_is_rejected(fields, status):
     with pytest.raises(HTTPException) as error:
         server.attachment_parts(TutorRequest(message="hi", **fields))
     assert error.value.status_code == status
+
+
+def test_pilot_password_accepts_old_scrypt_and_argon2_hashes(monkeypatch):
+    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+    import auth
+    from ai_client import is_unlimited
+
+    salt = bytes(range(16))
+    # Same format the first server wrote: hashlib.scrypt(..., n=2**14, r=8, p=1) with its default 64-byte length.
+    old = salt.hex() + ":" + Scrypt(salt=salt, length=64, n=2**14, r=8, p=1).derive(b"pilot-password-123").hex()
+    monkeypatch.setattr(config, "PILOT_EMAIL", "admin@example.com")
+    monkeypatch.setattr(config, "PILOT_PASSWORD_HASH", old)
+    assert auth.pilot_password_ok(" Admin@Example.com ", "pilot-password-123")
+    assert not auth.pilot_password_ok("admin@example.com", "wrong-password-123")
+    assert not auth.pilot_password_ok("other@example.com", "pilot-password-123")
+    monkeypatch.setattr(config, "PILOT_PASSWORD_HASH", auth.hash_password("pilot-password-123"))
+    assert auth.pilot_password_ok("admin@example.com", "pilot-password-123")
+    monkeypatch.setattr(config, "PILOT_PASSWORD_HASH", "")
+    assert not auth.pilot_password_ok("admin@example.com", "pilot-password-123")
+
+    class Acc:
+        email = "Admin@example.com"
+
+    monkeypatch.setattr(config, "AI_UNLIMITED_ACCOUNT_EMAIL", "")
+    assert is_unlimited(Acc())
+    monkeypatch.setattr(config, "PILOT_EMAIL", "")
+    assert not is_unlimited(Acc())
