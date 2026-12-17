@@ -85,3 +85,29 @@ def test_ai_text_is_tidied_only_inside_formulas():
 def test_stray_dollars_and_backslashes_before_symbols_are_removed():
     from ai_client import tidy_ai_text
     assert tidy_ai_text("Wurzel: $$\\sqrt{4}$$$\nDann $\\√{9} \\± 1$") == "Wurzel: $$\\sqrt{4}$$\nDann $√{9} ± 1$"
+
+
+def test_gap_questions_with_options_in_the_learners_language_are_dropped():
+    words = [{"front": "erreichen", "back": "achieve", "extra": "She achieved her goal."}, {"front": "das Verhalten", "back": "behaviour", "extra": "Sein Verhalten war unmöglich."}, {"front": "die Hand", "back": "hand"}]
+
+    def gap(focus, context, options):
+        return {"kind": "gap", "instruction": "Welche Form passt in die Lücke?", "focus": focus, "context": context,
+                "question": focus, "options": options, "correct": 0, "explanation": "", "source": 0}
+
+    raw = [
+        gap("If you work hard, you will ___ your goals.", "Wenn du hart arbeitest, wirst du deine Ziele erreichen.", ["erreichen", "kommen", "fliegen", "niesen"]),
+        gap("His ___ was rude.", "Er war unhöflich.", ["Verhalten", "Haus", "Auto", "Baum"]),
+        gap("She ___ a lot last year.", "Sie hat letztes Jahr viel erreicht.", ["achieved", "achieves", "achieving", "achieve"]),
+        gap("She is ___ school.", "Sie ist in der Schule.", ["in", "on", "by", "to"]),
+        gap("He raised his ___.", "Er hob den Arm.", ["hand", "hands", "handed", "handy"]),
+    ]
+    kept = quiz.clean(raw, 10, item_count=3, rng=random.Random(5), vocabulary=words)
+    assert [q["focus"] for q in kept] == [entry["focus"] for entry in raw[2:]]
+    assert len(quiz.clean(raw, 10, item_count=3)) == 5  # Karten und Begriffe haben keine zwei Sprachen.
+
+
+def test_vocabulary_prompt_fixes_the_language_of_gap_options():
+    import ai_prompts
+    for focus in ("grammar", "mixed"):
+        prompt = ai_prompts.quiz("vocabulary", focus, "Unit 5", 5, "0. erreichen — achieve", "Deutsch", "Deutsch", "Englisch")
+        assert "AND all four options are in Englisch" in prompt and "Never offer Deutsch words" in prompt

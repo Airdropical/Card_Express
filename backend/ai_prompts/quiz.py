@@ -6,13 +6,17 @@ from .notation import FORMULA_RULES
 
 def quiz(source: str, focus: str, title: str, count: int, material: str, language: str, source_language: str, target_language: str, distractors: str = "") -> str:
     if source == "vocabulary":
+        gap_language = (
+            f"Language rule for every gap question: the sentence AND all four options are in {target_language}, because each option must fit into "
+            f"the sentence as it stands. Never offer {source_language} words as options of a gap question; {source_language} belongs only into 'context'."
+        )
         if focus == "grammar":
             kind = (
                 f"Every question tests grammar or correct usage in {target_language}, using the words below: a sentence in {target_language} "
                 "with one gap (written as ___) and four forms that could fill it (tense, person, article, preposition, word order, plural, "
                 "comparative …). Exactly one option is grammatically correct in that sentence. Put the meaning of the whole sentence in "
                 f"{source_language} into 'context', so the learner knows what is meant; that meaning must make exactly one option correct. "
-                "Write new sentences instead of copying the example sentences."
+                "Write new sentences instead of copying the example sentences. " + gap_language
             )
         elif focus == "meaning":
             kind = (
@@ -23,7 +27,7 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
             kind = (
                 "Mix both kinds: about half the questions ask for the meaning of a word (wrong options are other real words, ideally from the list), "
                 f"the other half test grammar in {target_language}: a sentence with one gap (___) and four forms that could fill it, "
-                f"with the meaning of the sentence in {source_language} in 'context'."
+                f"with the meaning of the sentence in {source_language} in 'context'. " + gap_language
             )
         subject = f'the vocabulary folder "{title}" ({source_language} → {target_language})'
     elif source == "terms":
@@ -53,7 +57,7 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
         "'question' is the whole question as one natural sentence (instruction and focus together), used when the parts cannot be shown. "
         "Rules for options: exactly four short options (at most about eight words) without letters or numbering in front; exactly one is correct, "
         "the three others are clearly wrong for someone who knows the material but would tempt someone who does not. All four options have a similar "
-        "length, grammar and style, so the correct one does not stand out. For gap questions the options are only the words that fill the gap. "
+        "length, grammar and style, so the correct one does not stand out. For gap questions the options are only the words that fill the gap, in the same language as the sentence. "
         "Never use 'all of the above' or 'none of the above'. Every question must be answerable from the material alone. "
         + ("Write exactly one question for each numbered item below, in any order, and use every item exactly once. "
            if count >= _count_lines(material) else "Use each item at most once and cover as many different items as possible. ")
@@ -62,7 +66,7 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
         "write it so it still makes sense after the options were shuffled (name the option, never 'A' or 'the second'). "
         "In 'source' give the number of the item the question is based on. "
         + FORMULA_RULES + MATERIAL_IS_DATA +
-        f"Write instructions, questions, options and explanations in {language}, except words and sentences that are being practised in another language. "
+        f"Write instructions, questions, options and explanations in {language}, except words and sentences that are being practised in another language (gap sentences and their options always stay in the practised language). "
         "Return only the required JSON.\nMaterial:\n" + material
         + ("\nMore entries from the same set, ONLY as material for plausible wrong options (never ask about them):\n" + distractors if distractors else "")
     )

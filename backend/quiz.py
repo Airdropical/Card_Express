@@ -36,8 +36,30 @@ def _key(text: str) -> str:
     return " ".join(text.casefold().split()).strip(" .!?;:")
 
 
-def clean(raw: Any, count: int, item_count: int, rng: Optional[random.Random] = None) -> list[dict[str, Any]]:
-    """Keep only well-formed questions and shuffle their options, so the right answer is not always in the same place."""
+def _words(text: str) -> set[str]:
+    """Words of at least four letters. Shorter ones ("in", "an") often exist in both languages."""
+    return {word for word in re.findall(r"[^\W\d_]+", text.casefold()) if len(word) >= 4}
+
+
+def wrong_language(options: list[str], right: str, context: str, items: list[dict[str, Any]]) -> bool:
+    """A gap sentence in the practised language whose options are words of the learner's own language.
+
+    Two signs: the right option is a word of the translated sentence in 'context', or options are words that
+    only occur on the learner's side of the vocabulary list. The example sentences don't count: they can be in either language.
+    """
+    if _words(right) & _words(context):
+        return True
+    own = set().union(*(_words(str(item["front"])) for item in items)) if items else set()
+    practised = set().union(*(_words(str(item["back"])) for item in items)) if items else set()
+    return any(_words(option) & (own - practised) for option in options)
+
+
+def clean(raw: Any, count: int, item_count: int, rng: Optional[random.Random] = None,
+          vocabulary: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
+    """Keep only well-formed questions and shuffle their options, so the right answer is not always in the same place.
+
+    `vocabulary` (front = learner's language, back = practised language) also drops gap questions with options in the wrong language.
+    """
     rng = rng or random.Random()
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -69,6 +91,8 @@ def clean(raw: Any, count: int, item_count: int, rng: Optional[random.Random] = 
             kind = "fact" if "___" not in question else "gap"
             if kind == "gap":
                 focus = question[:400]
+        if kind == "gap" and vocabulary is not None and wrong_language(options, right, context, vocabulary):
+            continue
         result.append({
             "kind": kind if kind in KINDS else "fact",
             "instruction": instruction,

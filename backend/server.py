@@ -292,10 +292,14 @@ def multiple_choice_quiz(body: QuizRequest, request: Request, account: Account =
     picked = quiz.pick_items(items)
     count = min(body.count, len(picked))
     distractors = "\n".join(f"- {item.front[:120]} — {item.back[:200]}" for item in body.distractors)
-    prompt = ai_prompts.quiz(body.source, body.focus, body.title.strip() or "my material", count, quiz.material(picked),
+    # Lückentexte mit Antworten in der falschen Sprache fallen bei der Prüfung weg: dafür bis zu zwei Fragen Reserve.
+    has_gaps = body.source == "vocabulary" and body.focus != "meaning"
+    asked = max(count, min(count + 2, len(picked) - 1)) if has_gaps else count
+    prompt = ai_prompts.quiz(body.source, body.focus, body.title.strip() or "my material", asked, quiz.material(picked),
                              body.language, body.sourceLanguage or "the learner's language", body.targetLanguage or "the target language", distractors)
     result = execute_ai(request, db, account, [{"text": prompt}], QUIZ_SCHEMA)
-    questions = quiz.clean(result.get("questions"), count, len(items))
+    vocabulary = items + [item.model_dump() for item in body.distractors] if body.source == "vocabulary" else None
+    questions = quiz.clean(result.get("questions"), count, len(items), vocabulary=vocabulary)
     if len(questions) < min(quiz.MIN_QUESTIONS, count):
         raise HTTPException(status_code=502, detail="AI did not create a usable quiz; please try again")
     return {"questions": questions}

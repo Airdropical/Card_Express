@@ -218,7 +218,7 @@ QUIZ_SCHEMA = {
             "focus": {"type": "STRING", "description": "The item in the spotlight: one word, one term, one sentence with ___, a short scenario or a formula in $…$. Empty for plain knowledge questions."},
             "context": {"type": "STRING", "description": "Optional help line, e.g. the meaning of the gap sentence. Never the answer."},
             "question": {"type": "STRING", "description": "The whole question as one sentence (instruction + focus)."},
-            "options": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "options": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Exactly four. For gap: in the same language as the sentence in focus, never translations."},
             "correct": {"type": "INTEGER"},
             "explanation": {"type": "STRING"},
             "source": {"type": "INTEGER"},
