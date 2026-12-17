@@ -88,6 +88,15 @@ AI_PRIMARY_OUTPUT_USD_PER_MILLION = float(_text("AI_PRIMARY_OUTPUT_USD_PER_MILLI
 AI_FALLBACK_INPUT_USD_PER_MILLION = float(_text("AI_FALLBACK_INPUT_USD_PER_MILLION", str(AI_INPUT_USD_PER_MILLION)))
 AI_FALLBACK_OUTPUT_USD_PER_MILLION = float(_text("AI_FALLBACK_OUTPUT_USD_PER_MILLION", str(AI_OUTPUT_USD_PER_MILLION)))
 
+# Natural read-aloud voices (Google Cloud Text-to-Speech). The service account key as JSON text, or a file path locally.
+# Empty: the app keeps using the voices of the device.
+GOOGLE_TTS_CREDENTIALS = os.environ.get("GOOGLE_TTS_CREDENTIALS", "").strip()
+# Newly generated characters per account and day; words that are already stored do not count.
+SPEECH_DAILY_CHARACTER_LIMIT = int(_text("SPEECH_DAILY_CHARACTER_LIMIT", "10000"))
+# All accounts together per calendar month. Google's free amount for Chirp 3 HD is 1,000,000.
+SPEECH_MONTHLY_CHARACTER_LIMIT = int(_text("SPEECH_MONTHLY_CHARACTER_LIMIT", "900000"))
+SPEECH_RATE_LIMIT_PER_MINUTE = int(_text("SPEECH_RATE_LIMIT_PER_MINUTE", "60"))
+
 
 def startup_problems() -> list[str]:
     """Settings the service must not run without, whatever APP_ENV says."""

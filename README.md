@@ -94,6 +94,10 @@ Every account has a `plan` (`free` today). `AI_DAILY_REQUEST_LIMIT_PLUS` is the 
 
 Every account gets `AI_DAILY_REQUEST_LIMIT` requests per rolling 24 hours; `AI_GLOBAL_DAILY_REQUEST_LIMIT` caps all accounts together. The account named in `AI_UNLIMITED_ACCOUNT_EMAIL` is exempt.
 
+### Read-aloud voices
+
+`POST /api/v1/speech` returns a word or sentence as MP3 (Google Chirp 3 HD: Achernar, Leda or Achird). Each word is generated once per voice and language and then served from PostgreSQL. Set `GOOGLE_TTS_CREDENTIALS` to the full JSON content of a Google Cloud service account key; without it the app uses the device voices. `SPEECH_DAILY_CHARACTER_LIMIT` caps new characters per account and day, `SPEECH_MONTHLY_CHARACTER_LIMIT` caps all accounts together per month and stays below Google's free amount by default.
+
 ### Before going public
 
 - Fill in every highlighted `‹…›` placeholder in `frontend/privacy.html`, `terms.html` and `imprint.html` and have the texts checked.

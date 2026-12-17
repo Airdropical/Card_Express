@@ -538,3 +538,100 @@ def test_terms_from_a_pdf_keep_only_foreign_words_when_asked(client, monkeypatch
 
     plain = client.post("/api/agent-plan", json={**body, "message": "Zieh die Fachbegriffe aus der PDF ins Fach Chemie"}, headers=headers).json()
     assert plain["actions"][0]["type"] == "create_term_subject" and len(plain["actions"][0]["termEntries"]) == 3
+
+
+def speak(client, headers, text="tomato", language="en-GB", voice="Leda"):
+    return client.post("/api/v1/speech", json={"text": text, "language": language, "voice": voice}, headers=headers)
+
+
+@pytest.fixture()
+def voices(database, monkeypatch):
+    import speech
+
+    calls = []
+
+    def stand_in(text_value, language, voice):
+        calls.append((text_value, language, voice))
+        return b"ID3" + text_value.encode()
+
+    with database[1].begin() as connection:
+        connection.execute(text("truncate speech_clips, speech_usage, rate_limit_buckets"))
+    monkeypatch.setattr(config, "GOOGLE_TTS_CREDENTIALS", "{}")
+    monkeypatch.setattr(speech, "synthesize", stand_in)
+    return calls
+
+
+def test_a_word_is_generated_once_and_shared_between_accounts(client, database, voices):
+    first, second = sign_in(client, "speech-1", ip="10.9.0.1"), sign_in(client, "speech-2", ip="10.9.0.2")
+    response = speak(client, first)
+    assert response.status_code == 200 and response.content == b"ID3tomato" and response.headers["content-type"] == "audio/mpeg"
+    assert speak(client, second, text="  tomato ").content == b"ID3tomato"
+    assert voices == [("tomato", "en-GB", "Leda")]
+    speak(client, first, language="en-US")
+    speak(client, first, voice="Achird")
+    speak(client, first, text="番茄", language="zh-CN")
+    assert voices[1:] == [("tomato", "en-US", "Leda"), ("tomato", "en-GB", "Achird"), ("番茄", "cmn-CN", "Leda")]
+
+
+def test_speech_rejects_strangers_and_unknown_input(client, voices):
+    headers = sign_in(client, "speech-3", ip="10.9.0.3")
+    assert client.post("/api/v1/speech", json={"text": "a", "language": "en-GB"}).status_code == 401
+    assert speak(client, headers, language="ru-RU").status_code == 400
+    assert speak(client, headers, text="?!").status_code == 400
+    assert speak(client, headers, voice="Kore").status_code == 422
+    assert speak(client, headers, text="a" * 301).status_code == 422
+    assert voices == []
+
+
+def test_speech_limits_count_only_new_characters(client, database, voices, monkeypatch):
+    import speech
+
+    _, engine = database
+    headers, other = sign_in(client, "speech-4", ip="10.9.0.4"), sign_in(client, "speech-5", ip="10.9.0.5")
+    monkeypatch.setattr(config, "SPEECH_DAILY_CHARACTER_LIMIT", 10)
+    assert speak(client, headers, text="tomato").status_code == 200
+    assert speak(client, headers, text="potato").status_code == 429
+    assert speak(client, headers, text="tomato").status_code == 200  # stored words stay available
+    assert speak(client, other, text="potato").status_code == 200
+    # The refused request left no trace in the shared counter.
+    assert count(engine, "speech_usage", "subject = 'all' and characters = 12") == 1
+
+    monkeypatch.setattr(config, "SPEECH_MONTHLY_CHARACTER_LIMIT", 12)
+    monkeypatch.setattr(config, "SPEECH_DAILY_CHARACTER_LIMIT", 1000)
+    assert speak(client, other, text="new").json()["detail"] == "Speech capacity reached"
+
+    monkeypatch.setattr(config, "SPEECH_MONTHLY_CHARACTER_LIMIT", 1000)
+
+    def broken(*_):
+        raise HTTPException(status_code=502, detail="Speech is temporarily unavailable")
+
+    monkeypatch.setattr(speech, "synthesize", broken)
+    assert speak(client, other, text="failure").status_code == 502
+    assert count(engine, "speech_usage", "subject = 'all' and characters = 12") == 1
+
+    assert client.delete("/api/v1/account", headers=other).status_code == 204
+    assert count(engine, "speech_usage", "subject <> 'all'") == 1
+
+
+def test_speech_without_a_key_still_serves_stored_words(client, voices, monkeypatch):
+    headers = sign_in(client, "speech-6", ip="10.9.0.6")
+    speak(client, headers)
+    monkeypatch.setattr(config, "GOOGLE_TTS_CREDENTIALS", "")
+    assert speak(client, headers).status_code == 200
+    assert speak(client, headers, text="unknown").status_code == 503
+
+
+def test_speech_credentials_accept_json_text_and_files(tmp_path, monkeypatch):
+    import speech
+
+    key = {"client_email": "a@example.com", "private_key": "line one\nline two"}
+    path = tmp_path / "key.json"
+    path.write_text(json.dumps(key))
+    for value in (json.dumps(key), json.dumps(key).replace("\\n", "\n"), str(path)):
+        monkeypatch.setattr(config, "GOOGLE_TTS_CREDENTIALS", value)
+        assert speech.credentials() == key
+    for value in ("{}", "{broken", str(tmp_path / "missing.json")):
+        monkeypatch.setattr(config, "GOOGLE_TTS_CREDENTIALS", value)
+        with pytest.raises(HTTPException) as caught:
+            speech.credentials()
+        assert caught.value.status_code == 503

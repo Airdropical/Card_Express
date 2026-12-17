@@ -27,6 +27,7 @@ import daily_tests
 import math_skill
 import notes_sync
 import quiz
+import speech
 from agent_plan import (
     detect_new_deck_name,
     detect_term_subject,
@@ -305,6 +306,13 @@ def multiple_choice_quiz(body: QuizRequest, request: Request, account: Account =
     return {"questions": questions}
 
 
+@app.post("/api/v1/speech")
+def read_aloud(body: speech.SpeechRequest, request: Request, account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    """A word or sentence as MP3 in one of the app's voices."""
+    audio = speech.audio_for(request, db, account, body)
+    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=31536000"})
+
+
 def math_attempts(db: Session, account: Account, topic: Optional[str] = None, limit: int = 200) -> list[MathAttempt]:
     query = select(MathAttempt).where(MathAttempt.account_id == account.id)
     if topic:
@@ -523,6 +531,7 @@ def delete_account(request: Request, account: Account = Depends(current_account)
     """Delete the account with its synced data and usage records. The app asks for confirmation first."""
     fail_rate_limit(db, request, "account-delete", limit=5, window_seconds=3600, subject=str(account.id), by_ip=False)
     refresh_token = account.apple_refresh_token
+    speech.forget_account(db, account.id)
     db.delete(account)
     db.commit()
     apple_auth.revoke(refresh_token)

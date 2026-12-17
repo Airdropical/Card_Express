@@ -7,7 +7,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, create_engine
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, create_engine, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
@@ -170,6 +170,28 @@ class MathAttempt(Base):
     difficulty: Mapped[int] = mapped_column(Integer, nullable=False)
     score: Mapped[float] = mapped_column(Float, nullable=False)
     mistake_skill: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+
+
+class SpeechClip(Base):
+    """Generated read-aloud audio, shared by all accounts. The key is a hash; the text itself is not stored."""
+
+    __tablename__ = "speech_clips"
+    __table_args__ = (Index("ix_speech_clips_created_at", "created_at"),)
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    audio: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+class SpeechUsage(Base):
+    """Characters sent to the voice provider: per account and day, and for "all" accounts per month."""
+
+    __tablename__ = "speech_usage"
+
+    subject: Mapped[str] = mapped_column(String(36), primary_key=True)
+    period: Mapped[str] = mapped_column(String(10), primary_key=True)
+    characters: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=5, max_overflow=5) if DATABASE_URL else None
