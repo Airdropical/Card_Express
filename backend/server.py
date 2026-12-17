@@ -308,9 +308,9 @@ def multiple_choice_quiz(body: QuizRequest, request: Request, account: Account =
 
 @app.post("/api/v1/speech")
 def read_aloud(body: speech.SpeechRequest, request: Request, account: Account = Depends(current_account), db: Session = Depends(get_db)):
-    """A word or sentence as MP3 in one of the app's voices."""
+    """A word (WAV) or sentence (MP3) in one of the app's voices."""
     audio = speech.audio_for(request, db, account, body)
-    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=31536000"})
+    return Response(content=audio, media_type="audio/wav" if audio.startswith(b"RIFF") else "audio/mpeg", headers={"Cache-Control": "private, max-age=31536000"})
 
 
 def math_attempts(db: Session, account: Account, topic: Optional[str] = None, limit: int = 200) -> list[MathAttempt]:

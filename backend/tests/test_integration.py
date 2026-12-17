@@ -552,7 +552,7 @@ def voices(database, monkeypatch):
 
     def stand_in(text_value, language, voice):
         calls.append((text_value, language, voice))
-        return b"ID3" + text_value.encode()
+        return b"ID3" + text_value.encode(), len(speech.repeated(text_value))
 
     with database[1].begin() as connection:
         connection.execute(text("truncate speech_clips, speech_usage, rate_limit_buckets"))
@@ -595,15 +595,16 @@ def test_speech_limits_count_only_new_characters(client, database, voices, monke
 
     _, engine = database
     headers, other = sign_in(client, "speech-4", ip="10.9.0.4"), sign_in(client, "speech-5", ip="10.9.0.5")
-    monkeypatch.setattr(config, "SPEECH_DAILY_CHARACTER_LIMIT", 10)
+    cost = len(speech.repeated("tomato"))
+    monkeypatch.setattr(config, "SPEECH_DAILY_CHARACTER_LIMIT", cost + 5)
     assert speak(client, headers, text="tomato").status_code == 200
     assert speak(client, headers, text="potato").status_code == 429
     assert speak(client, headers, text="tomato").status_code == 200  # stored words stay available
     assert speak(client, other, text="potato").status_code == 200
     # The refused request left no trace in the shared counter.
-    assert count(engine, "speech_usage", "subject = 'all' and characters = 12") == 1
+    assert count(engine, "speech_usage", f"subject = 'all' and characters = {2 * cost}") == 1
 
-    monkeypatch.setattr(config, "SPEECH_MONTHLY_CHARACTER_LIMIT", 12)
+    monkeypatch.setattr(config, "SPEECH_MONTHLY_CHARACTER_LIMIT", 2 * cost)
     monkeypatch.setattr(config, "SPEECH_DAILY_CHARACTER_LIMIT", 1000)
     assert speak(client, other, text="new").json()["detail"] == "Speech capacity reached"
 
@@ -614,7 +615,7 @@ def test_speech_limits_count_only_new_characters(client, database, voices, monke
 
     monkeypatch.setattr(speech, "synthesize", broken)
     assert speak(client, other, text="failure").status_code == 502
-    assert count(engine, "speech_usage", "subject = 'all' and characters = 12") == 1
+    assert count(engine, "speech_usage", f"subject = 'all' and characters = {2 * cost}") == 1
 
     assert client.delete("/api/v1/account", headers=other).status_code == 204
     assert count(engine, "speech_usage", "subject <> 'all'") == 1
@@ -626,6 +627,95 @@ def test_speech_without_a_key_still_serves_stored_words(client, voices, monkeypa
     monkeypatch.setattr(config, "GOOGLE_TTS_CREDENTIALS", "")
     assert speak(client, headers).status_code == 200
     assert speak(client, headers, text="unknown").status_code == 503
+
+
+def recording(*parts):
+    """WAV from (seconds, loudness) parts; quiet parts stand for silence or breathing."""
+    import io
+    import wave
+    from array import array
+
+    samples = array("h")
+    for seconds, loudness in parts:
+        samples.extend(loudness if i // 60 % 2 else -loudness for i in range(int(seconds * 24000)))
+    output = io.BytesIO()
+    with wave.open(output, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(24000)
+        file.writeframes(samples.tobytes())
+    return output.getvalue()
+
+
+WORD, PAUSE = (0.5, 8000), (0.6, 80)
+GOOD = recording(PAUSE, WORD, PAUSE, WORD, PAUSE, WORD, (1.0, 80))
+
+
+def seconds(audio):
+    return (len(audio) - 44) / 48000
+
+
+def test_only_matching_takes_are_used():
+    import speech
+
+    take = speech.best_take(GOOD, "работа")
+    assert take.startswith(b"RIFF") and 0.5 <= seconds(take) <= 0.8  # cut out, without the breath around it
+    # A phrase with a short pause of its own stays in one piece.
+    phrase = (WORD, (0.2, 80), WORD)
+    assert 1.2 <= seconds(speech.best_take(recording(*phrase, PAUSE, *phrase, PAUSE, *phrase), "der Hund, die Hunde")) <= 1.5
+    for bad in (
+        recording((0.3, 80)),  # nothing but a short breath
+        recording(WORD, PAUSE, WORD),  # one take missing
+        recording(WORD, PAUSE, (0.1, 8000), PAUSE, WORD),  # a take cut short
+        recording(WORD, PAUSE, WORD, PAUSE, WORD, PAUSE, (2, 8000)),  # invented speech at the end
+        recording((9, 8000), PAUSE, (9, 8000), PAUSE, (9, 8000)),  # far too long for the word
+    ):
+        assert speech.best_take(bad, "нет") is None
+
+
+def test_unreliable_words_are_repeated_and_then_spoken_by_a_stable_voice(monkeypatch):
+    import socket
+
+    import speech
+
+    answers, calls = [], []
+
+    def google(source, language, voice, encoding, timeout=12):
+        calls.append((source, voice, encoding))
+        answer = answers.pop(0)
+        if answer is None:
+            raise socket.timeout
+        return answer
+
+    monkeypatch.setattr(speech, "_request_audio", google)
+    source = "Нет.\n\nНет.\n\nНет."
+    broken = recording((0.3, 80))
+
+    answers[:] = [broken, GOOD]
+    audio, characters = speech.synthesize("Нет", "ru-RU", "Leda")
+    assert audio.startswith(b"RIFF") and characters == 2 * len(source)
+    assert calls == [(source, "Chirp3-HD-Leda", "LINEAR16")] * 2
+
+    calls.clear()
+    answers[:] = [broken, None, broken, recording(WORD)]
+    audio, characters = speech.synthesize("Нет", "ru-RU", "Puck")
+    assert audio.startswith(b"RIFF") and characters == 3 * len(source) + 3
+    assert calls[-1] == ("Нет", "Wavenet-D", "LINEAR16")
+
+    calls.clear()
+    answers[:] = [recording(WORD)]
+    assert speech.synthesize("Ei", "de-DE", "Achird")[1] == 2 and calls == [("Ei", "Wavenet-H", "LINEAR16")]
+    assert speech.is_tiny("犬") and not speech.is_tiny("谢谢") and not speech.is_tiny("Нет")
+
+    answers[:] = [broken] * 3
+    with pytest.raises(HTTPException) as caught:
+        speech.synthesize("ne", "hr-HR", "Leda")
+    assert caught.value.status_code == 422
+
+    sentence = "This sentence is long enough to be spoken in one go."
+    answers[:] = [b"ID3"]
+    assert speech.synthesize(sentence, "en-GB", "Leda") == (b"ID3", len(sentence))
+    assert speech.repeated("¿Qué tal?") == "¿Qué tal?\n\n¿Qué tal?\n\n¿Qué tal?"
 
 
 def test_speech_credentials_accept_json_text_and_files(tmp_path, monkeypatch):

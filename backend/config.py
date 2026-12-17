@@ -92,7 +92,8 @@ AI_FALLBACK_OUTPUT_USD_PER_MILLION = float(_text("AI_FALLBACK_OUTPUT_USD_PER_MIL
 # Empty: the app keeps using the voices of the device.
 GOOGLE_TTS_CREDENTIALS = os.environ.get("GOOGLE_TTS_CREDENTIALS", "").strip()
 # Newly generated characters per account and day; words that are already stored do not count.
-SPEECH_DAILY_CHARACTER_LIMIT = int(_text("SPEECH_DAILY_CHARACTER_LIMIT", "10000"))
+# A word costs about 30 characters: it is spoken three times and the best take is kept.
+SPEECH_DAILY_CHARACTER_LIMIT = int(_text("SPEECH_DAILY_CHARACTER_LIMIT", "20000"))
 # All accounts together per calendar month. Google's free amount for Chirp 3 HD is 1,000,000.
 SPEECH_MONTHLY_CHARACTER_LIMIT = int(_text("SPEECH_MONTHLY_CHARACTER_LIMIT", "900000"))
 SPEECH_RATE_LIMIT_PER_MINUTE = int(_text("SPEECH_RATE_LIMIT_PER_MINUTE", "60"))
