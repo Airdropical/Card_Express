@@ -573,10 +573,17 @@ def test_a_word_is_generated_once_and_shared_between_accounts(client, database, 
     assert voices[1:] == [("tomato", "en-US", "Leda"), ("tomato", "en-GB", "Achird"), ("番茄", "cmn-CN", "Leda")]
 
 
+def test_russian_uses_voices_that_google_offers(client, voices):
+    headers = sign_in(client, "speech-ru", ip="10.9.0.9")
+    for voice in ("Achernar", "Leda", "Achird"):
+        assert speak(client, headers, text="помидор", language="ru-RU", voice=voice).status_code == 200
+    assert voices == [("помидор", "ru-RU", "Aoede"), ("помидор", "ru-RU", "Leda"), ("помидор", "ru-RU", "Puck")]
+
+
 def test_speech_rejects_strangers_and_unknown_input(client, voices):
     headers = sign_in(client, "speech-3", ip="10.9.0.3")
     assert client.post("/api/v1/speech", json={"text": "a", "language": "en-GB"}).status_code == 401
-    assert speak(client, headers, language="ru-RU").status_code == 400
+    assert speak(client, headers, language="la-VA").status_code == 400
     assert speak(client, headers, text="?!").status_code == 400
     assert speak(client, headers, voice="Kore").status_code == 422
     assert speak(client, headers, text="a" * 301).status_code == 422

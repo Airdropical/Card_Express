@@ -41,12 +41,16 @@ CACHE_VERSION = "chirp3-hd-1"
 MAX_TEXT_LENGTH = 300
 CLEANUP_EVERY = 200
 
-# What the app sends -> what Google calls it. All three voices exist in each of these languages.
+# What the app sends -> what Google calls it.
 LANGUAGES = {
     "de-DE": "de-DE", "en-GB": "en-GB", "en-US": "en-US", "fr-FR": "fr-FR", "es-ES": "es-ES", "it-IT": "it-IT",
     "nl-NL": "nl-NL", "ja-JP": "ja-JP", "ko-KR": "ko-KR", "zh-CN": "cmn-CN", "tr-TR": "tr-TR", "ar-SA": "ar-XA",
     "pl-PL": "pl-PL", "sv-SE": "sv-SE", "da-DK": "da-DK", "nb-NO": "nb-NO",
+    "ru-RU": "ru-RU", "pt-BR": "pt-BR", "fi-FI": "fi-FI", "uk-UA": "uk-UA", "el-GR": "el-GR", "cs-CZ": "cs-CZ",
+    "hr-HR": "hr-HR", "hu-HU": "hu-HU", "ro-RO": "ro-RO",
 }
+# Google offers only eight voices in Russian: the closest match for a voice that is missing there.
+SUBSTITUTES = {"ru-RU": {"Achernar": "Aoede", "Achird": "Puck"}}
 
 _token: Optional[str] = None
 _token_issued_at = 0.0
@@ -191,7 +195,8 @@ def audio_for(request: Request, db: Session, account: Account, body: SpeechReque
         raise HTTPException(status_code=400, detail="Nothing to read aloud")
     fail_rate_limit(db, request, "speech", limit=config.SPEECH_RATE_LIMIT_PER_MINUTE, window_seconds=60, subject=str(account.id), by_ip=False)
 
-    key = cache_key(text, language, body.voice)
+    voice = SUBSTITUTES.get(language, {}).get(body.voice, body.voice)
+    key = cache_key(text, language, voice)
     stored = db.execute(select(SpeechClip.audio).where(SpeechClip.key == key)).scalar_one_or_none()
     if stored is not None:
         return stored
@@ -202,7 +207,7 @@ def audio_for(request: Request, db: Session, account: Account, body: SpeechReque
     # Commits, so no database connection or lock is held while Google answers.
     _reserve(db, periods, len(text))
     try:
-        audio = synthesize(text, language, body.voice)
+        audio = synthesize(text, language, voice)
     except Exception:
         _release(db, periods, len(text))
         raise
