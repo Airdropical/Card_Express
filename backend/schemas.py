@@ -176,6 +176,10 @@ class DeskEulioRequest(BaseModel):
     history: list[TutorHistoryItem] = Field(default_factory=list, max_length=12)
     # Junior-Eulios eingebauter Denkfehler (sein Satz), sobald er ihn ausgesprochen hat.
     misconception: str = Field(default="", max_length=1_000)
+    # Junior-Eulios privates Verständnis aus der letzten Runde (vom Server erzeugt, vom Client zurückgegeben).
+    belief: str = Field(default="", max_length=1_500)
+    # Junior-Eulios bisherige Antwortarten, damit er nicht zweimal gleich reagiert.
+    moves: list[Literal["ask", "why", "stuck", "conclude", "aha", "satisfied"]] = Field(default_factory=list, max_length=12)
     # Bisherige Tipps von Lehrer-Eulio beim Erklären, damit er sich nicht wiederholt.
     tips: list[str] = Field(default_factory=list, max_length=6)
     language: str = Field(default="German", max_length=60)
@@ -256,7 +260,12 @@ DESK_EXAMPLE_SCHEMA = {"type": "OBJECT", "properties": {
     "verdict": {"type": "STRING", "enum": ["fits", "partly", "off"]},
     "reply": {"type": "STRING"}}, "required": ["verdict", "reply"]}
 DESK_JUNIOR_SCHEMA = {"type": "OBJECT", "properties": {
-    "reply": {"type": "STRING"}, "misconception": {"type": "BOOLEAN"}}, "required": ["reply", "misconception"]}
+    "reply": {"type": "STRING"},
+    "move": {"type": "STRING", "enum": ["ask", "why", "stuck", "conclude", "aha", "satisfied"]},
+    "misconception": {"type": "BOOLEAN"},
+    "satisfied": {"type": "BOOLEAN"},
+    "belief": {"type": "STRING", "description": "Junior's private inner model in the first person, partly wrong."}},
+    "required": ["reply", "move", "misconception", "satisfied", "belief"]}
 DESK_REVIEW_SCHEMA = {"type": "OBJECT", "properties": {
     "good": {"type": "ARRAY", "items": {"type": "STRING"}},
     "missing": {"type": "ARRAY", "items": {"type": "STRING"}},

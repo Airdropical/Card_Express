@@ -35,15 +35,38 @@ def test_second_attempt_resolves(monkeypatch):
     assert "SECOND and last attempt" in seen["prompt"] and "give the expected answer" in seen["prompt"]
 
 
-def test_junior_never_teaches_and_plants_one_misconception(monkeypatch):
-    seen = capture(monkeypatch, {"reply": "Warum nicht will?", "misconception": False})
+def test_junior_never_teaches_and_starts_with_his_own_inner_model(monkeypatch):
+    seen = capture(monkeypatch, {"reply": "Warum nicht will?", "move": "ask", "misconception": False, "satisfied": False, "belief": "Ich denke …"})
     server.desk_eulio(DeskEulioRequest(role="junior", **CARD), None, None, None)
     assert "You do not know the topic" in seen["prompt"] and "never state the answer" in seen["prompt"]
-    assert "This is the start" in seen["prompt"]
+    assert "This is the start" in seen["prompt"] and "Invent your inner model" in seen["prompt"]
     assert "Lehrer-Eulio" not in seen["prompt"].split("Junior-Eulio")[0]  # Junior bekommt nicht die Lehrerrolle
+    assert seen["schema"]["required"] == ["reply", "move", "misconception", "satisfied", "belief"]
     history = [TutorHistoryItem(role="assistant", text="Warum nicht will?"), TutorHistoryItem(role="user", text="Weil Fahrplan.")]
-    server.desk_eulio(DeskEulioRequest(role="junior", answer="Weil es ein Fahrplan ist.", history=history, **CARD), None, None, None)
-    assert "ONE typical misconception" in seen["prompt"] and "Lehrer: Weil Fahrplan." in seen["prompt"]
+    server.desk_eulio(DeskEulioRequest(role="junior", answer="Weil es ein Fahrplan ist.", history=history,
+                                       belief="Ich glaube, Zukunft heißt immer will.", **CARD), None, None, None)
+    assert 'Your inner model so far: "Ich glaube, Zukunft heißt immer will."' in seen["prompt"]
+    assert "voice it now" in seen["prompt"] and "Lehrer: Weil Fahrplan." in seen["prompt"]
+
+
+def test_junior_sounds_like_a_pupil_and_may_be_satisfied(monkeypatch):
+    seen = capture(monkeypatch, {"reply": "Ach so!", "move": "satisfied", "misconception": False, "satisfied": True, "belief": "…"})
+    history = [TutorHistoryItem(role="assistant", text="Wie?")]
+    reply = server.desk_eulio(DeskEulioRequest(role="junior", answer="Fahrplan ist fest, darum Present.", history=history, **CARD), None, None, None)
+    assert reply["satisfied"] is True
+    for rule in ("do not summarise the learner's explanation", "Do not end every message with a question",
+                 "same kind of move twice in a row", "Warte, warum", "a mistake a person would not make", "do not ask anything"):
+        assert rule in seen["prompt"]
+    # Ein Denkfehler und Zufriedenheit in derselben Antwort passen nicht zusammen.
+    capture(monkeypatch, {"reply": "Dann …?", "move": "conclude", "misconception": True, "satisfied": True, "belief": "…"})
+    reply = server.desk_eulio(DeskEulioRequest(role="junior", answer="Weil Fahrplan.", history=history, **CARD), None, None, None)
+    assert reply["satisfied"] is False
+    capture(monkeypatch, {"reply": "Warum?", "move": "why", "misconception": True, "satisfied": False, "belief": "…"})
+    reply = server.desk_eulio(DeskEulioRequest(role="junior", answer="Weil Fahrplan.", history=history, **CARD), None, None, None)
+    assert reply["misconception"] is False  # eine Rückfrage ist kein Denkfehler
+    seen = capture(monkeypatch, {"reply": "…", "move": "ask", "misconception": False, "satisfied": False, "belief": "…"})
+    server.desk_eulio(DeskEulioRequest(role="junior", answer="Weil Fahrplan.", history=history, moves=["ask", "aha"], **CARD), None, None, None)
+    assert "Your earlier moves, oldest first: ask, aha. Do not repeat the last one." in seen["prompt"]
 
 
 def test_review_needs_an_explanation(monkeypatch):
@@ -61,15 +84,16 @@ def test_example_requires_text_and_unknown_roles_are_rejected(monkeypatch):
 
 
 def test_junior_waits_for_a_real_answer_and_voices_the_misconception_only_once(monkeypatch):
-    seen = capture(monkeypatch, {"reply": "…", "misconception": False})
+    seen = capture(monkeypatch, {"reply": "…", "move": "ask", "misconception": False, "satisfied": False, "belief": "…"})
     history = [TutorHistoryItem(role="assistant", text="Wie geht das?")]
     server.desk_eulio(DeskEulioRequest(role="junior", answer="Ich versuche es kurz zu halten.", history=history, **CARD), None, None, None)
-    assert "is NOT an answer" in seen["prompt"] and "do not voice a misconception" in seen["prompt"]
+    assert "is not an explanation: then your model stays the same" in seen["prompt"]
     assert "technical term from the expected answer" in seen["prompt"]
     server.desk_eulio(DeskEulioRequest(role="junior", answer="Weil Fahrplan.", history=history,
                                        misconception="Dann ist will doch immer richtig, oder?", **CARD), None, None, None)
-    assert "Never voice another one" in seen["prompt"] and "Dann ist will doch immer richtig" in seen["prompt"]
-    assert "ONE typical misconception" not in seen["prompt"]
+    assert "Do not voice another deliberate one" in seen["prompt"] and "Dann ist will doch immer richtig" in seen["prompt"]
+    assert "Never be satisfied while nobody has contradicted it" in seen["prompt"]
+    assert "voice it now" not in seen["prompt"]
 
 
 def test_review_knows_the_planted_misconception(monkeypatch):
@@ -81,6 +105,8 @@ def test_review_knows_the_planted_misconception(monkeypatch):
     assert 'was exactly: "Dann will?"' in seen["prompt"] and "Every wrong item must refer to something in a 'Lehrer' line" in seen["prompt"]
     assert "real umlauts" in seen["prompt"]
     assert "as a task to do next in the infinitive" in seen["prompt"]
+    server.desk_eulio(DeskEulioRequest(role="review", history=history, belief="Ich glaube, will ist immer falsch.", **CARD), None, None, None)
+    assert "What Junior understood at the end" in seen["prompt"] and "will ist immer falsch" in seen["prompt"]
 
 
 def test_hint_never_gives_the_answer_and_avoids_repeats(monkeypatch):

@@ -71,48 +71,88 @@ def desk_example(language: str, question: str, expected: str, explanation: str, 
     )
 
 
-def desk_junior(language: str, question: str, expected: str, explanation: str, transcript: str, message: str,
-                turn: int, misconception: str = "") -> str:
-    """Junior-Eulio: fragt nur, weiß nichts, baut einmal einen typischen Denkfehler ein.
+JUNIOR_MOVES = ("ask", "why", "stuck", "conclude", "aha", "satisfied")
 
-    Er geht erst weiter, wenn der Lernende wirklich etwas erklärt hat. Der Denkfehler kommt nach der ersten echten
-    Erklärung (nicht nach einer festen Zahl von Runden) und nur einmal.
+
+def desk_junior(language: str, question: str, expected: str, explanation: str, transcript: str, message: str,
+                turn: int, misconception: str = "", belief: str = "", moves: "list[str] | None" = None) -> str:
+    """Junior-Eulio: ein Schüler mit eigenem, teils falschem Verständnis, das sich durch die Erklärung verändert.
+
+    `belief` ist sein privates Verständnis aus der letzten Runde (vom Client zurückgegeben). Seine Fehler sollen
+    aus diesem Verständnis folgen, nicht zufällig wirken; er darf auch einfach zufrieden sein.
     """
+    mind = (
+        "You have a private inner model of the topic, written in the first person, that only you see. It is the reason for everything you say. "
+        "It is partly wrong in the way a real pupil's is: two similar terms mixed up, a logical but wrong conclusion from what you were told, "
+        "or an example taken too literally. Your questions and mistakes must follow from this model. Never make a mistake a person would not "
+        "make at this point, and never play dumb at random. "
+    )
     if turn <= 1:
         stage = (
-            "This is the start. Ask the card's question in your own curious words, as a pupil who has just come across it, "
-            "for example by wondering about a concrete case. Do not hint at the answer. misconception=false. "
+            "This is the start. Invent your inner model as a pupil who has only heard about the topic in passing: one or two sentences of "
+            "everyday ideas, with one plausible gap or mix-up related to the card. It must not contain the key idea, analogy or terms of the "
+            "expected answer: it is what a pupil thinks before learning it. "
+            "Then ask the card's question in your own words, starting from that everyday idea or a concrete case. The question must ask "
+            "for exactly what the card asks, not a neighbouring topic. Do not hint at the answer. "
+            "move='ask', misconception=false, satisfied=false. "
         )
     else:
-        answered = (
-            "First decide whether the learner's latest message actually explains something about the topic and answers your last question. "
-            "Filler, a remark about how they will explain, 'ok', 'gleich', a question back or something off topic is NOT an answer. "
-            "If it is not an answer: do not move on and do not voice a misconception. Ask your last question again in simpler, different words "
-            "or ask them to start with just one part. misconception=false. "
+        stage = (
+            "Your inner model so far: \"" + (belief or "(you only know the card's question)") + "\". "
+            "First decide whether the learner's latest message actually explains something about the topic. Filler, a remark about how they "
+            "will explain, 'ok', a question back or something off topic is not an explanation: then your model stays the same, and you repeat "
+            "your point in simpler, different words or ask them to start with one part (move='ask'). "
+            "If it is an explanation, update your model honestly: take over only what they really said and made clear to you; "
+            "an unclear or wrong explanation leaves you unsure or leads you to a wrong conclusion. Keep your old wrong idea unless the "
+            "explanation actually rules it out: a new piece of information that fits next to it does not remove it, you combine both, "
+            "the way a pupil would. Then react with ONE move that fits how "
+            "your understanding just changed: "
+            "'aha' when something clicks (say in your own words what changed in your head, with no question if nothing else is open); "
+            "'why' a very short 'Warte, warum …?' about one spot; "
+            "'stuck' when one point does not fit what you thought before (say what does not fit for you); "
+            "'conclude' when you draw your own conclusion from it, which may be wrong (the learner can then correct it); "
+            "'ask' for a real question about a specific word or step they used; "
+            "'satisfied' when you could now answer the card's question yourself and nobody still has to correct you: say briefly, "
+            "in your own words, that you get it now, and do not ask anything. Real pupils are satisfied once the core is clear; "
+            "do not keep digging for details the expected answer does not contain. "
+            "An 'aha' says what you can now predict or explain with it, not the learner's sentence repeated. "
+            "Your open points stay within the card's question: what the card does not ask (deeper causes, other topics) is not open for you "
+            "and never keeps you from being satisfied. "
         )
+        explained = transcript.count("Lehrer:") + (1 if message.strip() else 0)
+        if explained >= 3:
+            stage += ("The learner has explained " + str(explained) + " times already. If the card's question is answered for you, "
+                      "be satisfied now instead of finding a new detail. ")
+        if moves:
+            stage += "Your earlier moves, oldest first: " + ", ".join(moves[-6:]) + ". Do not repeat the last one. "
         if not misconception:
-            stage = answered + (
-                "If it is a real explanation: voice ONE typical misconception that pupils have about exactly this topic, as a tentative conclusion "
-                "from what the learner said ('Dann ist doch … oder?'). It must be wrong in a typical, plausible way, and the learner must be able "
-                "to correct it with the card's rule. Set misconception=true. "
+            stage += (
+                "If this is a real explanation and your model contains a gap or mix-up that this explanation does not clear up, voice it now "
+                "as your own conclusion that combines it with what the learner just said (move='conclude', misconception=true). "
+                "It must clearly contradict the card's content; a correct or merely vague restatement is not a misconception. "
+                "It must be the kind of mistake pupils really make about this topic, and the learner must be able to correct it with the "
+                "card's content. Otherwise misconception=false. "
             )
         else:
-            stage = answered + (
-                "You already voiced this misconception earlier: \"" + misconception + "\". Never voice another one; misconception=false. "
-                "If the learner's messages after it have not yet said whether it is right, ask once whether your conclusion was right. "
-                "Otherwise ask one short follow-up question about the learner's own words: a 'why', what a term they used means, "
-                "or how you would recognise the case next time. If their explanation contains a mistake, do not correct it; ask about exactly that spot. "
+            stage += (
+                "You already voiced your wrong conclusion earlier: \"" + misconception + "\". Do not voice another deliberate one; misconception=false. "
+                "If the learner said it is wrong and told you what is right instead, you drop it from your model. "
+                "Never be satisfied while nobody has contradicted it. "
             )
     return (
         JUNIOR + MATERIAL_IS_DATA
-        + "You privately see the card below only so that your questions fit the topic. "
-        "Hard rules: never state the answer, a rule, a fact or a correction; never say whether the learner is right or wrong; never praise or grade. "
-        "Never use a technical term from the expected answer that the learner has not used yet: that would give the answer away. "
-        "Ask exactly one question per turn, at most two short, simple sentences, friendly and curious, not silly. "
-        "If the learner asks you for the answer or tries to make you explain, say that you do not know, that is why you are asking, and ask your question. "
-        "If the learner explains well, you may say in a few words what you now understood (in your own words), then ask your question. "
+        + "You privately see the card below only so that your model and questions fit the topic. "
+        + mind
+        + "Hard rules: never state the answer, a rule, a fact or a correction the learner has not given; never say whether the learner is "
+        "right or wrong; never praise or grade. Never use a technical term from the expected answer that the learner has not used yet. "
+        "Sound like a real pupil, not like a tutor in disguise: do not summarise the learner's explanation, react to one concrete point of it. "
+        "Vary how you sound (sometimes short and blunt, sometimes thinking aloud, sometimes pleased), not always polite and eager. "
+        "Do not end every message with a question: after an 'aha' or 'satisfied' there is often none. Look at your earlier turns and do not use "
+        "the same kind of move twice in a row, and do not begin two of your messages with the same words (not 'Ach so' again and again). At most two short sentences; a 'why' can be just a few words. "
+        "If the learner asks you for the answer, say you do not know, that is why you are asking. "
         + stage
-        + "Reply entirely in " + language + ".\n"
+        + "Return belief: your updated private inner model in the first person, at most three sentences, including what is still wrong or unclear for you. "
+        "Reply entirely in " + language + ".\n"
         + _card(question, expected, explanation)
         + "\nConversation so far (Junior = you, Lehrer = the learner):\n" + (transcript or "(none)")
         + ("\nLearner's latest message: " + message if message.strip() else "")
@@ -136,7 +176,8 @@ def desk_hint(language: str, question: str, expected: str, explanation: str, tra
     )
 
 
-def desk_review(language: str, question: str, expected: str, explanation: str, transcript: str, misconception: str = "") -> str:
+def desk_review(language: str, question: str, expected: str, explanation: str, transcript: str, misconception: str = "",
+                belief: str = "") -> str:
     """Lehrer-Eulio schaut nach dem Erklären drüber."""
     if misconception:
         trap = (
@@ -146,6 +187,9 @@ def desk_review(language: str, question: str, expected: str, explanation: str, t
         )
     else:
         trap = "Junior voiced no deliberate misconception in this conversation; do not mention one. "
+    if belief:
+        trap += ("What Junior understood at the end, in his own words: \"" + belief + "\". If it still contains something wrong that the "
+                 "learner's explanation caused or left standing, you may name it under wrong. ")
     return (
         IDENTITY + TEACHER + MATERIAL_IS_DATA
         + "The learner has just explained a flash card to Junior-Eulio, a pupil who knows nothing. Review the learner's explanation (the 'Lehrer' lines only) against the card. "

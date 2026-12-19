@@ -641,15 +641,21 @@ def desk_eulio(body: DeskEulioRequest, request: Request, account: Account = Depe
     transcript = "\n".join(("Junior" if item.role == "assistant" else "Lehrer") + ": " + item.text for item in body.history)
     if body.role == "junior":
         turn = sum(1 for item in body.history if item.role == "assistant") + 1
-        prompt = ai_prompts.desk_junior(language, body.question, body.expected, body.explanation, transcript, body.answer, turn, body.misconception)
-        return execute_ai(request, db, account, [{"text": prompt}], DESK_JUNIOR_SCHEMA, temperature=0.6)
+        prompt = ai_prompts.desk_junior(language, body.question, body.expected, body.explanation, transcript, body.answer, turn,
+                                        body.misconception, body.belief, body.moves)
+        result = execute_ai(request, db, account, [{"text": prompt}], DESK_JUNIOR_SCHEMA, temperature=0.8)
+        if isinstance(result, dict):
+            # Ein Denkfehler ist immer eine eigene Schlussfolgerung; zufrieden ist er nur ohne Denkfehler in derselben Antwort.
+            result["misconception"] = bool(result.get("misconception")) and result.get("move") == "conclude"
+            result["satisfied"] = bool(result.get("satisfied")) and not result.get("misconception") and result.get("move") in ("aha", "satisfied")
+        return result
     if body.role == "hint":
         tips = [tip[:500] for tip in body.tips]
         prompt = ai_prompts.desk_hint(language, body.question, body.expected, body.explanation, transcript, tips)
         return execute_ai(request, db, account, [{"text": prompt}], REPLY_SCHEMA, temperature=0.3)
     if not any(item.role != "assistant" for item in body.history):
         raise HTTPException(status_code=400, detail="Nothing to review yet")
-    prompt = ai_prompts.desk_review(language, body.question, body.expected, body.explanation, transcript, body.misconception)
+    prompt = ai_prompts.desk_review(language, body.question, body.expected, body.explanation, transcript, body.misconception, body.belief)
     return execute_ai(request, db, account, [{"text": prompt}], DESK_REVIEW_SCHEMA, temperature=0.2)
 
 
