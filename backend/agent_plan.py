@@ -77,6 +77,26 @@ def valid_cards(cards: Any) -> list[dict[str, Any]]:
     return [card for card in cards if isinstance(card, dict) and str(card.get("question", "")).strip() and str(card.get("answer", "")).strip()]
 
 
+def _question_key(text: str) -> str:
+    return re.sub(r"[\W_]+", " ", text.casefold()).strip()
+
+
+def drop_known_cards(cards: list[dict[str, Any]], known_questions: list[str]) -> list[dict[str, Any]]:
+    """Cards whose question is not already in the target deck. The prompt asks the model to skip them,
+    but it does not reliably do so; this is the hard check (case, spaces and punctuation ignored)."""
+    known = [set(_question_key(question).split()) for question in known_questions]
+    known = [words for words in known if words]
+    if not known:
+        return cards
+
+    def is_known(question: str) -> bool:
+        # Fast gleich zählt auch: Eulio formuliert dieselbe Frage oft minimal anders („… diesen Schritt?“ / „… diesen“).
+        words = set(_question_key(question).split())
+        return any(len(words & other) >= 0.8 * len(words | other) for other in known)
+
+    return [card for card in cards if not is_known(str(card.get("question", "")))]
+
+
 def exact_cards(result: dict[str, Any], count: int) -> list[dict[str, Any]]:
     """Exactly `count` valid cards from a card-generation result, or a 502 if the model fell short."""
     cards = valid_cards(result.get("cards"))

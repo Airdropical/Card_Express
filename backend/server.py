@@ -44,6 +44,7 @@ from agent_plan import (
     requested_flashcard_count,
     requests_translation_help,
     sanitize_agent_plan,
+    drop_known_cards,
     drop_unknown_deck_actions,
     canonical_folder_names,
     valid_cards,
@@ -758,7 +759,7 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
         prompt = ai_prompts.cards_from_material(language, "the new deck " + new_deck, body.message, excluded)
         print(f"[TutorAgent][plan] route=new_deck_from_material excluded={len(body.excludeTerms)}", flush=True)
         result = execute_ai(request, db, account, [{"text": prompt}, *attached], CARD_SCHEMA)
-        cards = valid_cards(result.get("cards"))[: ai_prompts.CARD_COPY_BATCH]
+        cards = drop_known_cards(valid_cards(result.get("cards")), body.excludeTerms)[: ai_prompts.CARD_COPY_BATCH]
         if not cards:
             if body.excludeTerms:
                 return {"reply": "", "actions": []}
@@ -806,7 +807,7 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
         prompt = ai_prompts.cards_from_material(language, "the deck " + " › ".join(path), body.message, excluded)
         print(f"[TutorAgent][plan] route={route}_from_material excluded={len(body.excludeTerms)}", flush=True)
         result = execute_ai(request, db, account, [{"text": prompt}, *attached], CARD_SCHEMA)
-        cards = valid_cards(result.get("cards"))[: ai_prompts.CARD_COPY_BATCH]
+        cards = drop_known_cards(valid_cards(result.get("cards")), body.excludeTerms)[: ai_prompts.CARD_COPY_BATCH]
         if not cards:
             if body.excludeTerms:
                 return {"reply": "", "actions": []}  # Weiterfragen: Es ist nichts mehr übrig.
@@ -838,6 +839,12 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
         plan = sanitize_agent_plan(execute_ai(request, db, account, [{"text": prompt}, *attached], AGENT_PLAN_SCHEMA))
     plan = drop_unknown_deck_actions(plan, body.decks)
     plan = canonical_folder_names(plan, body.vocabularyFolders)
+    if attached and body.excludeTerms:
+        for action in plan["actions"]:
+            if action.get("cards"):
+                action["cards"] = drop_known_cards(action["cards"], body.excludeTerms)
+        # Eine Kartenaktion, die nur aus schon vorhandenen Karten bestand, fällt ganz weg.
+        plan["actions"] = [action for action in plan["actions"] if not (action.get("type") == "create_cards" and not action.get("cards"))]
     if requested_count is not None:
         generated_count = sum(len(action.get("cards") or []) for action in plan["actions"] if action.get("type") in CARD_ACTION_TYPES)
         print(f"[TutorAgent][plan] requested_cards={requested_count} generated_cards={generated_count}", flush=True)

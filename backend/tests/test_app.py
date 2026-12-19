@@ -267,3 +267,15 @@ def test_material_cards_prompt_demands_complete_answers():
     prompt = ai_prompts.cards_from_material("German", "the deck Biologie", "Karten aus der Notiz")
     assert "fully answer every part of its question" in prompt
     assert "how many" in prompt
+
+
+def test_drop_known_cards_ignores_case_and_punctuation():
+    from agent_plan import drop_known_cards
+    cards = [{"question": "Wo findet der Citratzyklus statt?", "answer": "Mitochondrienmatrix"},
+             {"question": "Was ist Acetyl-CoA?", "answer": "Aktivierte Essigsäure"}]
+    kept = drop_known_cards(cards, ["wo findet der citratzyklus statt"])
+    assert [card["question"] for card in kept] == ["Was ist Acetyl-CoA?"]
+    assert drop_known_cards(cards, []) == cards
+    # Fast gleiche Formulierung gilt als vorhanden.
+    near = [{"question": "Welche Moleküle werden in den Citratzyklus eingeschleust und welches Enzym katalysiert diesen", "answer": "x"}]
+    assert drop_known_cards(near, ["Welche Moleküle werden in den Citratzyklus eingeschleust und welches Enzym katalysiert diesen Schritt?"]) == []
