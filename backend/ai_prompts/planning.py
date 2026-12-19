@@ -19,6 +19,7 @@ def agent_plan(
     exclude_terms: str = "",
     term_subjects: str = "",
     current_plan: str = "",
+    conversation: str = "",
 ) -> str:
     revision = (
         "The learner already has this proposal (JSON list of actions) and wants it changed:\n" + current_plan + "\n"
@@ -72,4 +73,5 @@ def agent_plan(
         + "\nFolders for active language pair " + source_language + " → " + target_language + ":\n" + folders
         + "\n" + revision
         + "User request: " + user_message
+        + conversation
     )

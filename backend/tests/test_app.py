@@ -247,3 +247,23 @@ def test_pilot_hash_tolerates_quotes_and_reports_shape():
     assert "DAMAGED" in auth.describe_pilot_hash(stored[:60])
     assert auth.describe_pilot_hash("") == "not set"
     assert "no ':'" in auth.describe_pilot_hash("abcdef")
+
+
+def test_agent_plan_prompt_includes_chat_history():
+    """„Mach mir daraus Karten“: Der Planer sieht das Gespräch davor, nicht nur die letzte Nachricht."""
+    from backend.schemas import AgentPlanRequest
+    from backend.server import plan_conversation
+    body = AgentPlanRequest(message="mach mir daraus 4 Karten in Biologie", history=[
+        {"role": "user", "text": "Erklär mir den Citratzyklus"},
+        {"role": "assistant", "text": "Der Citratzyklus läuft in der Mitochondrienmatrix ab."},
+    ])
+    context = plan_conversation(body)
+    assert "Citratzyklus" in context and "Learner:" in context and "Eulio:" in context
+    assert plan_conversation(AgentPlanRequest(message="Hallo")) == ""
+
+
+def test_material_cards_prompt_demands_complete_answers():
+    from backend import ai_prompts
+    prompt = ai_prompts.cards_from_material("German", "the deck Biologie", "Karten aus der Notiz")
+    assert "fully answer every part of its question" in prompt
+    assert "how many" in prompt

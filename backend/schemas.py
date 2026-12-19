@@ -214,6 +214,8 @@ class AgentPlanRequest(AttachmentFields):
     excludeTerms: list[str] = Field(default_factory=list, max_length=1_000)
     # The proposal the learner wants changed (its actions as JSON). The message then says what to change.
     revisePlan: str | None = Field(default=None, max_length=60_000)
+    # The chat so far, so "mach mir daraus Karten" refers to the topic just discussed.
+    history: list[TutorHistoryItem] = Field(default_factory=list, max_length=10)
 
 
 class SummaryCard(BaseModel):

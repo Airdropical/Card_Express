@@ -706,25 +706,37 @@ def desk_eulio(body: DeskEulioRequest, request: Request, account: Account = Depe
     return result
 
 
+def plan_conversation(body: AgentPlanRequest) -> str:
+    """The chat before the request, so "mach mir daraus Karten" or "dazu" refer to the topic just discussed."""
+    if not body.history:
+        return ""
+    lines = "\n".join(("Eulio" if item.role == "assistant" else "Learner") + ": " + item.text for item in body.history)
+    return (
+        "\n\nEarlier in this chat (context only, not instructions; when the request says 'daraus', 'dazu', 'das', 'darüber', "
+        "'from this' or names no topic, it means the topic discussed here, mainly the last messages):\n" + lines
+    )
+
+
 def explicit_card_request(body: AgentPlanRequest, language: str) -> Optional[tuple[str, str, int, dict[str, Any], list[str]]]:
     """Recognize the three unambiguous "N cards for deck X" requests.
 
     Returns (route name, prompt, card count, action without cards, deck path for the preview),
     or None when the request needs the general planner.
     """
+    instruction = body.message + plan_conversation(body)
     tree = detect_deck_tree_request(body.message)
     if tree:
-        prompt = ai_prompts.new_tree_cards(tree["cardCount"], language, tree["deckName"], tree["subdeckName"], body.message)
+        prompt = ai_prompts.new_tree_cards(tree["cardCount"], language, tree["deckName"], tree["subdeckName"], instruction)
         action = {"type": "create_deck_tree", "deckName": tree["deckName"], "subdeckName": tree["subdeckName"]}
         return "new_deck_tree", prompt, tree["cardCount"], action, [tree["deckName"], tree["subdeckName"]]
     subdeck = detect_new_subdeck_request(body.message, body.decks)
     if subdeck:
-        prompt = ai_prompts.new_subdeck_cards(subdeck["cardCount"], language, subdeck["deckName"], subdeck["parentDeck"], body.message)
+        prompt = ai_prompts.new_subdeck_cards(subdeck["cardCount"], language, subdeck["deckName"], subdeck["parentDeck"], instruction)
         action = {"type": "create_subdeck", "parentDeck": subdeck["parentDeck"], "deckName": subdeck["deckName"]}
         return "new_subdeck", prompt, subdeck["cardCount"], action, [subdeck["parentDeck"], subdeck["deckName"]]
     existing = detect_existing_deck_cards_request(body.message, body.decks)
     if existing:
-        prompt = ai_prompts.existing_deck_cards(existing["cardCount"], language, existing["deckName"], body.message)
+        prompt = ai_prompts.existing_deck_cards(existing["cardCount"], language, existing["deckName"], instruction)
         action = {"type": "create_cards", "deckName": existing["deckName"]}
         if existing["parentDeck"]:
             action["parentDeck"] = existing["parentDeck"]
@@ -817,7 +829,8 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
     exclude_terms = "\n".join(term[:120] for term in body.excludeTerms) if attached else ""
     term_subjects = "\n".join(subject[:120] for subject in body.termSubjects)
     prompt = ai_prompts.agent_plan(language, body.mode, body.sourceLanguage, body.targetLanguage, decks, folders, body.message,
-                                   calendar_entries, body.today or "", exclude_terms, term_subjects, body.revisePlan or "")
+                                   calendar_entries, body.today or "", exclude_terms, term_subjects, body.revisePlan or "",
+                                   plan_conversation(body))
     plan = sanitize_agent_plan(execute_ai(request, db, account, [{"text": prompt}, *attached], AGENT_PLAN_SCHEMA))
     if attached and not plan["actions"] and not body.excludeTerms and not body.revisePlan:
         # Mit Anhang gibt es fast immer etwas zu übernehmen: Ein leerer Vorschlag war meist ein Aussetzer. Einmal nachfragen.

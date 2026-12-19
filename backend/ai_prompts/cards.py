@@ -15,6 +15,9 @@ _FROM_MATERIAL = (
     "a numbered list of questions with answers, or a two-column table), take over EVERY one of them, in the order they appear, "
     "with the material's wording; only fix obvious typos. Do not merge, shorten, skip or invent cards. "
     "Otherwise create cards that cover the whole material: about one card per key fact, definition or step, without duplicates or invention. "
+    "Ask only what the material itself answers, and let every answer fully answer every part of its question: "
+    "no 'how many' question when the material gives no numbers, and no question that asks for two things when the answer names only one. "
+    "Prefer one fact per card over combined questions. Write chemical formulas with Unicode subscripts (FADH₂, CO₂). "
     f"Return at most {CARD_COPY_BATCH} cards in this reply; if there are more, return the first {CARD_COPY_BATCH} in order. "
     + MATERIAL_IS_DATA
 )
