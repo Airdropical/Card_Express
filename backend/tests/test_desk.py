@@ -55,7 +55,8 @@ def test_junior_sounds_like_a_pupil_and_may_be_satisfied(monkeypatch):
     reply = server.desk_eulio(DeskEulioRequest(role="junior", answer="Fahrplan ist fest, darum Present.", history=history, **CARD), None, None, None)
     assert reply["satisfied"] is True
     for rule in ("do not summarise the learner's explanation", "Do not end every message with a question",
-                 "same kind of move twice in a row", "Warte, warum", "a mistake a person would not make", "do not ask anything"):
+                 "same kind of move twice in a row", "Warte, warum", "a mistake a person would not make", "do not ask anything",
+                 "you may doubt a claim"):
         assert rule in seen["prompt"]
     # Ein Denkfehler und Zufriedenheit in derselben Antwort passen nicht zusammen.
     capture(monkeypatch, {"reply": "Dann …?", "move": "conclude", "misconception": True, "satisfied": True, "belief": "…"})
@@ -102,7 +103,8 @@ def test_review_knows_the_planted_misconception(monkeypatch):
     server.desk_eulio(DeskEulioRequest(role="review", history=history, **CARD), None, None, None)
     assert "voiced no deliberate misconception" in seen["prompt"]
     server.desk_eulio(DeskEulioRequest(role="review", history=history, misconception="Dann will?", **CARD), None, None, None)
-    assert 'was exactly: "Dann will?"' in seen["prompt"] and "Every wrong item must refer to something in a 'Lehrer' line" in seen["prompt"]
+    assert 'was exactly: "Dann will?"' in seen["prompt"] and "A 'Junior' line is never a claim of the learner" in seen["prompt"]
+    assert "mark the earlier false claim itself as 'corrected'" in seen["prompt"]
     assert "real umlauts" in seen["prompt"]
     assert "as a task to do next in the infinitive" in seen["prompt"]
     server.desk_eulio(DeskEulioRequest(role="review", history=history, belief="Ich glaube, will ist immer falsch.", **CARD), None, None, None)
@@ -115,3 +117,48 @@ def test_hint_never_gives_the_answer_and_avoids_repeats(monkeypatch):
     assert reply["reply"] == "Denk an den Bahnhof."
     assert "Never state the answer" in seen["prompt"] and "- Schau auf das Wort morgen." in seen["prompt"]
     assert seen["schema"]["required"] == ["reply"]
+
+
+def test_review_judges_each_claim_and_counts_self_corrections(monkeypatch):
+    seen = capture(monkeypatch, {"claims": [{"text": "x", "verdict": "corrected"}], "good": ["a"], "missing": [], "wrong": [], "tip": "Übe weiter."})
+    history = [TutorHistoryItem(role="assistant", text="Wie?"), TutorHistoryItem(role="user", text="1848. Nein, 1871.")]
+    reply = server.desk_eulio(DeskEulioRequest(role="review", history=history, **CARD), None, None, None)
+    assert "claims" not in reply  # Denkschritt bleibt im Server
+    assert seen["schema"]["propertyOrdering"][0] == "claims"
+    for rule in ("A false claim never goes to good", "'corrected' or 'off_topic' never go to wrong",
+                 "a sentence that denies something false", "never 'Sie'"):
+        assert rule in seen["prompt"]
+
+
+def test_umlaut_substitutes_trigger_one_retry_and_are_fixed(monkeypatch):
+    calls = []
+
+    def fake_ai(request, db, account, parts, schema, temperature=None):
+        calls.append(parts[0]["text"])
+        return {"claims": [], "good": ["Naehrstoffe erkannt"], "missing": [], "wrong": [],
+                "tip": "Ueben Sie die aenderung. Michael und die neue Feuerwehr bleiben."}
+
+    monkeypatch.setattr(server, "execute_ai", fake_ai)
+    history = [TutorHistoryItem(role="assistant", text="Wie?"), TutorHistoryItem(role="user", text="So.")]
+    reply = server.desk_eulio(DeskEulioRequest(role="review", history=history, **CARD), None, None, None)
+    assert len(calls) == 2 and "REMINDER" in calls[1]
+    assert reply["tip"] == "Üben Sie die änderung. Michael und die neue Feuerwehr bleiben."
+    assert reply["good"] == ["Nährstoffe erkannt"]
+
+
+def test_clean_umlauts_need_no_retry(monkeypatch):
+    calls = []
+
+    def fake_ai(request, db, account, parts, schema, temperature=None):
+        calls.append(1)
+        return {"reply": "Schau dir die Überschrift an, Michael."}
+
+    monkeypatch.setattr(server, "execute_ai", fake_ai)
+    server.desk_eulio(DeskEulioRequest(role="hint", **CARD), None, None, None)
+    assert len(calls) == 1
+
+
+def test_hints_avoid_stock_openings(monkeypatch):
+    seen = capture(monkeypatch, {"reply": "Denk an den Bahnhof."})
+    server.desk_eulio(DeskEulioRequest(role="hint", tips=["Überlege einmal, wo du suchst."], **CARD), None, None, None)
+    assert "Do not begin the way an earlier tip began" in seen["prompt"] and "takes a new angle" in seen["prompt"]

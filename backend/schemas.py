@@ -267,10 +267,14 @@ DESK_JUNIOR_SCHEMA = {"type": "OBJECT", "properties": {
     "belief": {"type": "STRING", "description": "Junior's private inner model in the first person, partly wrong."}},
     "required": ["reply", "move", "misconception", "satisfied", "belief"]}
 DESK_REVIEW_SCHEMA = {"type": "OBJECT", "properties": {
+    "claims": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+        "text": {"type": "STRING"}, "verdict": {"type": "STRING", "enum": ["correct", "wrong", "corrected", "off_topic"]}},
+        "required": ["text", "verdict"]}},
     "good": {"type": "ARRAY", "items": {"type": "STRING"}},
     "missing": {"type": "ARRAY", "items": {"type": "STRING"}},
     "wrong": {"type": "ARRAY", "items": {"type": "STRING"}},
-    "tip": {"type": "STRING"}}, "required": ["good", "missing", "wrong", "tip"]}
+    "tip": {"type": "STRING"}}, "required": ["claims", "good", "missing", "wrong", "tip"],
+    "propertyOrdering": ["claims", "good", "missing", "wrong", "tip"]}
 REPLY_SCHEMA = {"type": "OBJECT", "properties": {"reply": {"type": "STRING"}}, "required": ["reply"]}
 SUMMARY_SCHEMA = {"type": "OBJECT", "properties": {"summary": {"type": "STRING"}}, "required": ["summary"]}
 VOCABULARY_DRAFT_SCHEMA = {"type": "OBJECT", "properties": {"term": {"type": "STRING"}, "translation": {"type": "STRING"}, "pronunciation": {"type": "STRING"}, "example": {"type": "STRING"}, "synonyms": {"type": "ARRAY", "items": {"type": "STRING"}}, "difficulty": {"type": "INTEGER"}}, "required": ["term", "translation", "pronunciation"]}

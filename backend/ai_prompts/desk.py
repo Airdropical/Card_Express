@@ -145,6 +145,8 @@ def desk_junior(language: str, question: str, expected: str, explanation: str, t
         + mind
         + "Hard rules: never state the answer, a rule, a fact or a correction the learner has not given; never say whether the learner is "
         "right or wrong; never praise or grade. Never use a technical term from the expected answer that the learner has not used yet. "
+        "You are not a blank page: now and then you may doubt a claim with everyday or school knowledge a pupil of this age could have, "
+        "as a sceptical question ('Sitzen die nicht fest im Kern?'), but never by stating the card's answer. "
         "Sound like a real pupil, not like a tutor in disguise: do not summarise the learner's explanation, react to one concrete point of it. "
         "Vary how you sound (sometimes short and blunt, sometimes thinking aloud, sometimes pleased), not always polite and eager. "
         "Do not end every message with a question: after an 'aha' or 'satisfied' there is often none. Look at your earlier turns and do not use "
@@ -168,7 +170,9 @@ def desk_hint(language: str, question: str, expected: str, explanation: str, tra
         "Look at what the learner has explained so far (the 'Lehrer' lines) and at Junior's last question. "
         "Give ONE small tip that helps the learner find the next step themselves: where to look, what to think about, a guiding question "
         "or a comparison from everyday life. Never state the answer, a missing term or the solution, not even partly, and do not grade. "
-        "Do not repeat an earlier tip; each new tip may be a little more concrete than the last one. "
+        "Do not repeat an earlier tip: each new tip takes a new angle (an example, a comparison, a guiding question, where to look) and may be "
+        "a little more concrete than the last one. Do not begin the way an earlier tip began, and avoid stock openings like 'Überlege einmal'. "
+        "Address the learner with 'du'. "
         "If the learner has not started yet, help them find a way in. At most two short sentences. Reply entirely in " + language + ".\n"
         + _card(question, expected, explanation)
         + "\nEarlier tips:\n" + earlier
@@ -178,12 +182,17 @@ def desk_hint(language: str, question: str, expected: str, explanation: str, tra
 
 def desk_review(language: str, question: str, expected: str, explanation: str, transcript: str, misconception: str = "",
                 belief: str = "") -> str:
-    """Lehrer-Eulio schaut nach dem Erklären drüber."""
+    """Lehrer-Eulio schaut nach dem Erklären drüber.
+
+    Erst jede Aussage des Lernenden einzeln prüfen (claims), dann daraus die Listen bilden: So landet eine falsche Aussage
+    nicht unter „Gut“, nur weil sie klar formuliert war, und eine selbst korrigierte nicht mehr unter „Stimmt nicht“.
+    """
     if misconception:
         trap = (
             "Junior's deliberate misconception in this conversation was exactly: \"" + misconception + "\". "
-            "List it under wrong only if the learner agreed with it or never contradicted it in their lines after it; "
-            "if they corrected it (even briefly, e.g. by stating the right fact), count the correction under good. "
+            "If a later 'Lehrer' line contradicts it or states the right fact instead (even without saying it is wrong, and even after a "
+            "question back), the learner corrected it: add that to good, naming what was corrected. "
+            "Only if the learner agreed with it or never stated anything that contradicts it, add it to wrong. "
         )
     else:
         trap = "Junior voiced no deliberate misconception in this conversation; do not mention one. "
@@ -192,16 +201,28 @@ def desk_review(language: str, question: str, expected: str, explanation: str, t
                  "learner's explanation caused or left standing, you may name it under wrong. ")
     return (
         IDENTITY + TEACHER + MATERIAL_IS_DATA
-        + "The learner has just explained a flash card to Junior-Eulio, a pupil who knows nothing. Review the learner's explanation (the 'Lehrer' lines only) against the card. "
-        "good: what the learner explained correctly and clearly, as a short phrase in the past participle (German: 'Kupferdraht als Leiter erkannt'). "
-        "missing: important parts of the expected answer or reason the learner never said, each phrased as a task to do next in the infinitive "
-        "(German: 'Elektromotor als Energiewandler bezeichnen', never 'bezeichnet'). "
-        "wrong: statements the learner actually wrote that are incorrect, each phrased as what is wrong and why it is wrong "
-        "(German: 'Elektromotor ist kein Widerstand, er wandelt Energie um'). Every wrong item must refer to something in a 'Lehrer' line; "
-        "never invent a statement, and never count Junior's lines as the learner's. "
+        + "The learner has just explained a flash card to Junior-Eulio, a pupil. Review the learner's explanation (the 'Lehrer' lines only). "
+        "Step 1, claims: go through the 'Lehrer' lines in order and list every factual statement the learner made about the topic, "
+        "each with a verdict: 'correct' if it is true (check it against the card and your own subject knowledge), 'wrong' if it is false, "
+        "'corrected' for an earlier false claim that a later 'Lehrer' line replaces with the right fact (mark the earlier false claim itself "
+        "as 'corrected'; the later right claim is 'correct'), 'off_topic' if it is not about the card. "
+        "Judge what the learner means in context, the way a fair teacher would: if a sentence matches the card's content in other words "
+        "(for example 'each class had the same weight' for 'each class elected the same number of electors'), it is correct. "
+        "Negations count: a sentence that denies something false ('Bezahlt hat man nicht für die Wahl') is correct. "
+        "Only 'Lehrer' lines contain claims. A 'Junior' line is never a claim of the learner, even if it is wrong; agreeing with Junior "
+        "('Genau', 'Ja') adopts what Junior said, and a question to Junior is no claim. "
+        "Step 2, build the lists only from these verdicts. "
+        "good: only claims with verdict 'correct' that answer part of the card, as a short phrase in the past participle "
+        "(German: 'Kupferdraht als Leiter erkannt'). A false claim never goes to good, however clearly it was explained. "
+        "A self-correction may go to good (German: 'Jahreszahl selbst auf 1871 korrigiert'). "
+        "wrong: only claims with verdict 'wrong', each phrased as what is wrong and why (German: 'Elektromotor ist kein Widerstand, er wandelt "
+        "Energie um'). Claims marked 'corrected' or 'off_topic' never go to wrong. "
+        "missing: important parts of the expected answer or reason the learner never stated correctly, each phrased as a task to do next "
+        "in the infinitive (German: 'Elektromotor als Energiewandler bezeichnen', never 'bezeichnet'). "
         + trap
         + "Judge only what the card asks; do not demand details beyond the expected answer. Each list may be empty. Each item at most 14 words. "
-        "tip: one sentence on what to practise next. Reply entirely in " + language + ".\n"
+        "tip: one sentence on what to practise next, addressing the learner with 'du' (never 'Sie'). "
+        "Reply entirely in " + language + ".\n"
         + _card(question, expected, explanation)
         + "\nConversation (Junior = pupil, Lehrer = the learner):\n" + transcript
     )

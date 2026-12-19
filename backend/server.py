@@ -626,6 +626,50 @@ def tutor(body: TutorRequest, request: Request, account: Account = Depends(curre
     return execute_ai(request, db, account, [{"text": prompt}, *attachment_parts(body)], REPLY_SCHEMA, temperature=temperature)
 
 
+# Ersatzschreibungen für Umlaute am Wortanfang („Ueben“, „aendern“) und „ae“ mitten im Wort („naehrstoffen“).
+# Echte deutsche Wörter mit „ue“ im Wort („neue“, „Feuer“) bleiben bewusst außen vor.
+UMLAUT_SUBSTITUTE = re.compile(r"\b([AOUaou])e(?=[a-zß])|(?<=[A-Za-zß])ae(?=[a-zß])(?!l\b)")  # „Michael“, „Israel“ bleiben
+UMLAUTS = {"A": "Ä", "O": "Ö", "U": "Ü", "a": "ä", "o": "ö", "u": "ü"}
+UMLAUT_REMINDER = ("\nREMINDER: your previous answer used ae, oe or ue instead of umlauts. Write every umlaut as ä, ö, ü (Ä, Ö, Ü) and "
+                   "address the learner with 'du'.")
+
+
+def _texts(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [text for item in value for text in _texts(item)]
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _texts(item)]
+    return []
+
+
+def _fix_umlauts(value: Any) -> Any:
+    if isinstance(value, str):
+        return UMLAUT_SUBSTITUTE.sub(lambda m: UMLAUTS[m.group(1)] if m.group(1) else "ä", value)
+    if isinstance(value, list):
+        return [_fix_umlauts(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _fix_umlauts(item) for key, item in value.items()}
+    return value
+
+
+def desk_ai(request: Request, db: Session, account: Account, prompt: str, schema: dict[str, Any], temperature: float,
+            language: str, fields: tuple[str, ...]) -> dict[str, Any]:
+    """Lerntisch-Antwort holen; bei Ersatzumlauten einmal neu fragen und Reste am Wortanfang selbst korrigieren."""
+    result = execute_ai(request, db, account, [{"text": prompt}], schema, temperature=temperature)
+    if language != "German" or not isinstance(result, dict):
+        return result
+    shown = lambda answer: [text for field in fields for text in _texts(answer.get(field))]
+    if any(UMLAUT_SUBSTITUTE.search(text) for text in shown(result)):
+        result = execute_ai(request, db, account, [{"text": prompt + UMLAUT_REMINDER}], schema, temperature=temperature)
+        if isinstance(result, dict):
+            for field in fields:
+                if field in result:
+                    result[field] = _fix_umlauts(result[field])
+    return result
+
+
 @app.post("/api/desk/eulio")
 def desk_eulio(body: DeskEulioRequest, request: Request, account: Account = Depends(current_account), db: Session = Depends(get_db)):
     """Lerntisch (Mac): Lehrer-Eulio (check, example, review) und Junior-Eulio (junior)."""
@@ -643,7 +687,7 @@ def desk_eulio(body: DeskEulioRequest, request: Request, account: Account = Depe
         turn = sum(1 for item in body.history if item.role == "assistant") + 1
         prompt = ai_prompts.desk_junior(language, body.question, body.expected, body.explanation, transcript, body.answer, turn,
                                         body.misconception, body.belief, body.moves)
-        result = execute_ai(request, db, account, [{"text": prompt}], DESK_JUNIOR_SCHEMA, temperature=0.8)
+        result = desk_ai(request, db, account, prompt, DESK_JUNIOR_SCHEMA, 0.8, language, ("reply",))
         if isinstance(result, dict):
             # Ein Denkfehler ist immer eine eigene Schlussfolgerung; zufrieden ist er nur ohne Denkfehler in derselben Antwort.
             result["misconception"] = bool(result.get("misconception")) and result.get("move") == "conclude"
@@ -652,11 +696,14 @@ def desk_eulio(body: DeskEulioRequest, request: Request, account: Account = Depe
     if body.role == "hint":
         tips = [tip[:500] for tip in body.tips]
         prompt = ai_prompts.desk_hint(language, body.question, body.expected, body.explanation, transcript, tips)
-        return execute_ai(request, db, account, [{"text": prompt}], REPLY_SCHEMA, temperature=0.3)
+        return desk_ai(request, db, account, prompt, REPLY_SCHEMA, 0.4, language, ("reply",))
     if not any(item.role != "assistant" for item in body.history):
         raise HTTPException(status_code=400, detail="Nothing to review yet")
     prompt = ai_prompts.desk_review(language, body.question, body.expected, body.explanation, transcript, body.misconception, body.belief)
-    return execute_ai(request, db, account, [{"text": prompt}], DESK_REVIEW_SCHEMA, temperature=0.2)
+    result = desk_ai(request, db, account, prompt, DESK_REVIEW_SCHEMA, 0.2, language, ("good", "missing", "wrong", "tip"))
+    if isinstance(result, dict):
+        result.pop("claims", None)  # nur Denkschritt für die KI, nicht für die App
+    return result
 
 
 def explicit_card_request(body: AgentPlanRequest, language: str) -> Optional[tuple[str, str, int, dict[str, Any], list[str]]]:
