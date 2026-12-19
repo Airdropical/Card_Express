@@ -641,11 +641,15 @@ def desk_eulio(body: DeskEulioRequest, request: Request, account: Account = Depe
     transcript = "\n".join(("Junior" if item.role == "assistant" else "Lehrer") + ": " + item.text for item in body.history)
     if body.role == "junior":
         turn = sum(1 for item in body.history if item.role == "assistant") + 1
-        prompt = ai_prompts.desk_junior(language, body.question, body.expected, body.explanation, transcript, body.answer, turn)
+        prompt = ai_prompts.desk_junior(language, body.question, body.expected, body.explanation, transcript, body.answer, turn, body.misconception)
         return execute_ai(request, db, account, [{"text": prompt}], DESK_JUNIOR_SCHEMA, temperature=0.6)
+    if body.role == "hint":
+        tips = [tip[:500] for tip in body.tips]
+        prompt = ai_prompts.desk_hint(language, body.question, body.expected, body.explanation, transcript, tips)
+        return execute_ai(request, db, account, [{"text": prompt}], REPLY_SCHEMA, temperature=0.3)
     if not any(item.role != "assistant" for item in body.history):
         raise HTTPException(status_code=400, detail="Nothing to review yet")
-    prompt = ai_prompts.desk_review(language, body.question, body.expected, body.explanation, transcript)
+    prompt = ai_prompts.desk_review(language, body.question, body.expected, body.explanation, transcript, body.misconception)
     return execute_ai(request, db, account, [{"text": prompt}], DESK_REVIEW_SCHEMA, temperature=0.2)
 
 

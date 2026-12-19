@@ -58,3 +58,33 @@ def test_example_requires_text_and_unknown_roles_are_rejected(monkeypatch):
         server.desk_eulio(DeskEulioRequest(role="example", answer=" ", **CARD), None, None, None)
     with pytest.raises(Exception):
         DeskEulioRequest(role="chat", **CARD)
+
+
+def test_junior_waits_for_a_real_answer_and_voices_the_misconception_only_once(monkeypatch):
+    seen = capture(monkeypatch, {"reply": "…", "misconception": False})
+    history = [TutorHistoryItem(role="assistant", text="Wie geht das?")]
+    server.desk_eulio(DeskEulioRequest(role="junior", answer="Ich versuche es kurz zu halten.", history=history, **CARD), None, None, None)
+    assert "is NOT an answer" in seen["prompt"] and "do not voice a misconception" in seen["prompt"]
+    assert "technical term from the expected answer" in seen["prompt"]
+    server.desk_eulio(DeskEulioRequest(role="junior", answer="Weil Fahrplan.", history=history,
+                                       misconception="Dann ist will doch immer richtig, oder?", **CARD), None, None, None)
+    assert "Never voice another one" in seen["prompt"] and "Dann ist will doch immer richtig" in seen["prompt"]
+    assert "ONE typical misconception" not in seen["prompt"]
+
+
+def test_review_knows_the_planted_misconception(monkeypatch):
+    seen = capture(monkeypatch, {"good": [], "missing": [], "wrong": [], "tip": ""})
+    history = [TutorHistoryItem(role="assistant", text="Wie?"), TutorHistoryItem(role="user", text="Fahrplan, also Present.")]
+    server.desk_eulio(DeskEulioRequest(role="review", history=history, **CARD), None, None, None)
+    assert "voiced no deliberate misconception" in seen["prompt"]
+    server.desk_eulio(DeskEulioRequest(role="review", history=history, misconception="Dann will?", **CARD), None, None, None)
+    assert 'was exactly: "Dann will?"' in seen["prompt"] and "Every wrong item must refer to something in a 'Lehrer' line" in seen["prompt"]
+    assert "real umlauts" in seen["prompt"]
+
+
+def test_hint_never_gives_the_answer_and_avoids_repeats(monkeypatch):
+    seen = capture(monkeypatch, {"reply": "Denk an den Bahnhof."})
+    reply = server.desk_eulio(DeskEulioRequest(role="hint", tips=["Schau auf das Wort morgen."], **CARD), None, None, None)
+    assert reply["reply"] == "Denk an den Bahnhof."
+    assert "Never state the answer" in seen["prompt"] and "- Schau auf das Wort morgen." in seen["prompt"]
+    assert seen["schema"]["required"] == ["reply"]

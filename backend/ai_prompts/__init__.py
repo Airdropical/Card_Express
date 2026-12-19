@@ -2,7 +2,7 @@
 
 from .cards import CARD_COPY_BATCH, card_generation, cards_from_material, terms_from_material, existing_deck_cards, new_subdeck_cards, new_tree_cards
 from .conversation import evaluate_answer, tutor_conversation
-from .desk import desk_check, desk_example, desk_junior, desk_review
+from .desk import desk_check, desk_example, desk_hint, desk_junior, desk_review
 from .planning import agent_plan
 from .summary import summarize_cards
 from .tests import daily_test
@@ -18,6 +18,7 @@ __all__ = [
     "daily_test",
     "desk_check",
     "desk_example",
+    "desk_hint",
     "desk_junior",
     "desk_review",
     "evaluate_answer",

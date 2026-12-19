@@ -167,13 +167,17 @@ class DeskEulioRequest(BaseModel):
     """Lerntisch (Mac): Lehrer-Eulio prüft und gibt Hinweise, Junior-Eulio fragt nach."""
 
     model_config = ConfigDict(extra="forbid")
-    role: Literal["check", "example", "junior", "review"]
+    role: Literal["check", "example", "junior", "review", "hint"]
     question: str = Field(min_length=1, max_length=1_500)
     expected: str = Field(min_length=1, max_length=3_000)
     explanation: str = Field(default="", max_length=3_000)
     answer: str = Field(default="", max_length=3_000)
     attempt: int = Field(default=1, ge=1, le=2)
     history: list[TutorHistoryItem] = Field(default_factory=list, max_length=12)
+    # Junior-Eulios eingebauter Denkfehler (sein Satz), sobald er ihn ausgesprochen hat.
+    misconception: str = Field(default="", max_length=1_000)
+    # Bisherige Tipps von Lehrer-Eulio beim Erklären, damit er sich nicht wiederholt.
+    tips: list[str] = Field(default_factory=list, max_length=6)
     language: str = Field(default="German", max_length=60)
 
 
