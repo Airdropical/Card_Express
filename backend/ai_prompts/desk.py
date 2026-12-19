@@ -149,11 +149,14 @@ def desk_review(language: str, question: str, expected: str, explanation: str, t
     return (
         IDENTITY + TEACHER + MATERIAL_IS_DATA
         + "The learner has just explained a flash card to Junior-Eulio, a pupil who knows nothing. Review the learner's explanation (the 'Lehrer' lines only) against the card. "
-        "good: what the learner explained correctly and clearly (short phrases). missing: important parts of the expected answer or reason the learner never said. "
-        "wrong: statements the learner actually wrote that are incorrect. Every wrong item must refer to something in a 'Lehrer' line; "
+        "good: what the learner explained correctly and clearly, as a short phrase in the past participle (German: 'Kupferdraht als Leiter erkannt'). "
+        "missing: important parts of the expected answer or reason the learner never said, each phrased as a task to do next in the infinitive "
+        "(German: 'Elektromotor als Energiewandler bezeichnen', never 'bezeichnet'). "
+        "wrong: statements the learner actually wrote that are incorrect, each phrased as what is wrong and why it is wrong "
+        "(German: 'Elektromotor ist kein Widerstand, er wandelt Energie um'). Every wrong item must refer to something in a 'Lehrer' line; "
         "never invent a statement, and never count Junior's lines as the learner's. "
         + trap
-        + "Judge only what the card asks; do not demand details beyond the expected answer. Each list may be empty. Each item at most 12 words. "
+        + "Judge only what the card asks; do not demand details beyond the expected answer. Each list may be empty. Each item at most 14 words. "
         "tip: one sentence on what to practise next. Reply entirely in " + language + ".\n"
         + _card(question, expected, explanation)
         + "\nConversation (Junior = pupil, Lehrer = the learner):\n" + transcript

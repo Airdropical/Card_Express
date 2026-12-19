@@ -80,6 +80,7 @@ def test_review_knows_the_planted_misconception(monkeypatch):
     server.desk_eulio(DeskEulioRequest(role="review", history=history, misconception="Dann will?", **CARD), None, None, None)
     assert 'was exactly: "Dann will?"' in seen["prompt"] and "Every wrong item must refer to something in a 'Lehrer' line" in seen["prompt"]
     assert "real umlauts" in seen["prompt"]
+    assert "as a task to do next in the infinitive" in seen["prompt"]
 
 
 def test_hint_never_gives_the_answer_and_avoids_repeats(monkeypatch):
