@@ -55,6 +55,11 @@ from middleware import BodyLimitAndSecurityHeadersMiddleware
 from profiles import validate_snapshot
 from rate_limit import fail_rate_limit
 from schemas import (
+    DESK_CHECK_SCHEMA,
+    DESK_EXAMPLE_SCHEMA,
+    DESK_JUNIOR_SCHEMA,
+    DESK_REVIEW_SCHEMA,
+    DeskEulioRequest,
     AGENT_PLAN_SCHEMA,
     AttachmentFields,
     CARD_SCHEMA,
@@ -619,6 +624,29 @@ def tutor(body: TutorRequest, request: Request, account: Account = Depends(curre
     # Im freien Gespräch etwas weniger Zufall: Rechenwege und Formeln werden damit deutlich sauberer.
     temperature = 0.5 if body.mode == "chat" else None
     return execute_ai(request, db, account, [{"text": prompt}, *attachment_parts(body)], REPLY_SCHEMA, temperature=temperature)
+
+
+@app.post("/api/desk/eulio")
+def desk_eulio(body: DeskEulioRequest, request: Request, account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    """Lerntisch (Mac): Lehrer-Eulio (check, example, review) und Junior-Eulio (junior)."""
+    language = language_name(body.language)
+    if body.role == "check":
+        prompt = ai_prompts.desk_check(language, body.question, body.expected, body.explanation, body.answer, body.attempt)
+        return execute_ai(request, db, account, [{"text": prompt}], DESK_CHECK_SCHEMA, temperature=0.2)
+    if body.role == "example":
+        if not body.answer.strip():
+            raise HTTPException(status_code=400, detail="Example is required")
+        prompt = ai_prompts.desk_example(language, body.question, body.expected, body.explanation, body.answer)
+        return execute_ai(request, db, account, [{"text": prompt}], DESK_EXAMPLE_SCHEMA, temperature=0.2)
+    transcript = "\n".join(("Junior" if item.role == "assistant" else "Lehrer") + ": " + item.text for item in body.history)
+    if body.role == "junior":
+        turn = sum(1 for item in body.history if item.role == "assistant") + 1
+        prompt = ai_prompts.desk_junior(language, body.question, body.expected, body.explanation, transcript, body.answer, turn)
+        return execute_ai(request, db, account, [{"text": prompt}], DESK_JUNIOR_SCHEMA, temperature=0.6)
+    if not any(item.role != "assistant" for item in body.history):
+        raise HTTPException(status_code=400, detail="Nothing to review yet")
+    prompt = ai_prompts.desk_review(language, body.question, body.expected, body.explanation, transcript)
+    return execute_ai(request, db, account, [{"text": prompt}], DESK_REVIEW_SCHEMA, temperature=0.2)
 
 
 def explicit_card_request(body: AgentPlanRequest, language: str) -> Optional[tuple[str, str, int, dict[str, Any], list[str]]]:

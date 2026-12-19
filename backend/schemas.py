@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -163,6 +163,20 @@ class TutorHistoryItem(BaseModel):
     text: str = Field(max_length=1_000)
 
 
+class DeskEulioRequest(BaseModel):
+    """Lerntisch (Mac): Lehrer-Eulio prüft und gibt Hinweise, Junior-Eulio fragt nach."""
+
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["check", "example", "junior", "review"]
+    question: str = Field(min_length=1, max_length=1_500)
+    expected: str = Field(min_length=1, max_length=3_000)
+    explanation: str = Field(default="", max_length=3_000)
+    answer: str = Field(default="", max_length=3_000)
+    attempt: int = Field(default=1, ge=1, le=2)
+    history: list[TutorHistoryItem] = Field(default_factory=list, max_length=12)
+    language: str = Field(default="German", max_length=60)
+
+
 class TutorRequest(AttachmentFields):
     question: str = Field(default="", max_length=1_500)
     answer: str = Field(default="", max_length=9_000)
@@ -230,6 +244,20 @@ QUIZ_SCHEMA = {
 }
 CARD_SCHEMA = {"type": "OBJECT", "properties": {"cards": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"question": {"type": "STRING"}, "answer": {"type": "STRING"}}, "required": ["question", "answer"]}}}, "required": ["cards"]}
 EVALUATION_SCHEMA = {"type": "OBJECT", "properties": {"rating": {"type": "STRING", "enum": ["easy", "good", "hard", "wrong"]}, "feedback": {"type": "STRING"}}, "required": ["rating", "feedback"]}
+DESK_CHECK_SCHEMA = {"type": "OBJECT", "properties": {
+    "verdict": {"type": "STRING", "enum": ["correct", "partial", "wrong"]},
+    "rating": {"type": "STRING", "enum": ["easy", "good", "hard", "wrong"]},
+    "reply": {"type": "STRING"}}, "required": ["verdict", "rating", "reply"]}
+DESK_EXAMPLE_SCHEMA = {"type": "OBJECT", "properties": {
+    "verdict": {"type": "STRING", "enum": ["fits", "partly", "off"]},
+    "reply": {"type": "STRING"}}, "required": ["verdict", "reply"]}
+DESK_JUNIOR_SCHEMA = {"type": "OBJECT", "properties": {
+    "reply": {"type": "STRING"}, "misconception": {"type": "BOOLEAN"}}, "required": ["reply", "misconception"]}
+DESK_REVIEW_SCHEMA = {"type": "OBJECT", "properties": {
+    "good": {"type": "ARRAY", "items": {"type": "STRING"}},
+    "missing": {"type": "ARRAY", "items": {"type": "STRING"}},
+    "wrong": {"type": "ARRAY", "items": {"type": "STRING"}},
+    "tip": {"type": "STRING"}}, "required": ["good", "missing", "wrong", "tip"]}
 REPLY_SCHEMA = {"type": "OBJECT", "properties": {"reply": {"type": "STRING"}}, "required": ["reply"]}
 SUMMARY_SCHEMA = {"type": "OBJECT", "properties": {"summary": {"type": "STRING"}}, "required": ["summary"]}
 VOCABULARY_DRAFT_SCHEMA = {"type": "OBJECT", "properties": {"term": {"type": "STRING"}, "translation": {"type": "STRING"}, "pronunciation": {"type": "STRING"}, "example": {"type": "STRING"}, "synonyms": {"type": "ARRAY", "items": {"type": "STRING"}}, "difficulty": {"type": "INTEGER"}}, "required": ["term", "translation", "pronunciation"]}
