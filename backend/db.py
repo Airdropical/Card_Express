@@ -194,6 +194,24 @@ class SpeechUsage(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
+class VoiceTalk(Base):
+    """One spoken conversation with Eulio: how long it was and what it cost. What was said is never stored."""
+
+    __tablename__ = "voice_talks"
+    __table_args__ = (Index("ix_voice_talks_account_created", "account_id", "created_at"),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    reserved_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Empty until the app has reported the end.
+    used_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cost: Mapped[Optional[float]] = mapped_column(Numeric(12, 6), nullable=True)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+
+
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=5, max_overflow=5) if DATABASE_URL else None
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False) if engine else None
 

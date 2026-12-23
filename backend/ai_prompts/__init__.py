@@ -8,6 +8,7 @@ from .summary import summarize_cards
 from .tests import daily_test
 from .math import math_check, math_task
 from .quiz import quiz
+from .voice import voice_review, voice_talk
 
 __all__ = [
     "agent_plan",
@@ -30,4 +31,6 @@ __all__ = [
     "quiz",
     "summarize_cards",
     "tutor_conversation",
+    "voice_review",
+    "voice_talk",
 ]

@@ -96,7 +96,9 @@ Every account gets `AI_DAILY_REQUEST_LIMIT` requests per rolling 24 hours; `AI_G
 
 ### Read-aloud voices
 
-`POST /api/v1/speech` returns a word or sentence as MP3 (Google Chirp 3 HD: Achernar, Leda or Achird). Each word is generated once per voice and language and then served from PostgreSQL. Set `GOOGLE_TTS_CREDENTIALS` to the full JSON content of a Google Cloud service account key; without it the app uses the device voices. `SPEECH_DAILY_CHARACTER_LIMIT` caps new characters per account and day, `SPEECH_MONTHLY_CHARACTER_LIMIT` caps all accounts together per month and stays below Google's free amount by default.
+`POST /api/v1/speech` returns a word (WAV) or sentence (MP3) (Google Chirp 3 HD: Achernar, Leda or Achird). Chirp is unreliable with single words, so short texts are spoken three times and only used if the takes agree; after failed attempts a WaveNet voice steps in. Each word is generated once per voice and language and then served from PostgreSQL. Set `GOOGLE_TTS_CREDENTIALS` to the full JSON content of a Google Cloud service account key; without it the app uses the device voices. `SPEECH_DAILY_CHARACTER_LIMIT` caps new characters per account and day, `SPEECH_MONTHLY_CHARACTER_LIMIT` caps all accounts together per month and stays below Google's free amount by default.
+
+`POST /api/v1/voice/talks` starts a spoken conversation with Eulio: it returns a token for exactly one Gemini Live session with model, voice, instructions and study items locked in, and the app then connects to Google directly. Google closes the connection when the token expires, which enforces the time limit. Only the operator accounts can use it unless `VOICE_TALK_FOR_ALL=true`; `VOICE_DAILY_SECONDS` (default 600) caps every account, including the operators. The server stores duration and cost, never audio or transcripts.
 
 ### Before going public
 

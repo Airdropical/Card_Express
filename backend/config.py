@@ -98,6 +98,19 @@ SPEECH_DAILY_CHARACTER_LIMIT = int(_text("SPEECH_DAILY_CHARACTER_LIMIT", "20000"
 SPEECH_MONTHLY_CHARACTER_LIMIT = int(_text("SPEECH_MONTHLY_CHARACTER_LIMIT", "900000"))
 SPEECH_RATE_LIMIT_PER_MINUTE = int(_text("SPEECH_RATE_LIMIT_PER_MINUTE", "60"))
 
+# Spoken conversations with Eulio (Gemini Live API). Only for the operator accounts until this is switched on for everyone.
+VOICE_TALK_FOR_ALL = _text("VOICE_TALK_FOR_ALL").casefold() in {"1", "true", "yes"}
+VOICE_TALK_MODEL = _text("VOICE_TALK_MODEL", "gemini-live-1")
+# Per account, rolling 24 hours. It also applies to the operator accounts, because every minute costs money.
+VOICE_DAILY_SECONDS = int(_text("VOICE_DAILY_SECONDS", "600"))
+# Google ends an audio conversation after 15 minutes.
+VOICE_MAX_TALK_SECONDS = min(int(_text("VOICE_MAX_TALK_SECONDS", "600")), 840)
+# USD per 1M tokens for gemini-live-1, December 2026.
+VOICE_TEXT_INPUT_USD_PER_MILLION = float(_text("VOICE_TEXT_INPUT_USD_PER_MILLION", "0.75"))
+VOICE_AUDIO_INPUT_USD_PER_MILLION = float(_text("VOICE_AUDIO_INPUT_USD_PER_MILLION", "3.00"))
+VOICE_TEXT_OUTPUT_USD_PER_MILLION = float(_text("VOICE_TEXT_OUTPUT_USD_PER_MILLION", "4.50"))
+VOICE_AUDIO_OUTPUT_USD_PER_MILLION = float(_text("VOICE_AUDIO_OUTPUT_USD_PER_MILLION", "12.00"))
+
 
 def startup_problems() -> list[str]:
     """Settings the service must not run without, whatever APP_ENV says."""

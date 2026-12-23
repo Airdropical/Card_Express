@@ -33,7 +33,7 @@ import server  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 APPLE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 NONCE = "integration-test-nonce"
-TABLES = ["accounts", "user_profiles", "ai_usage", "device_tokens", "generated_tests", "math_attempts", "notes", "note_folders"]
+TABLES = ["accounts", "user_profiles", "ai_usage", "device_tokens", "generated_tests", "math_attempts", "notes", "note_folders", "voice_talks"]
 
 
 def alembic(url, *arguments):
@@ -732,3 +732,70 @@ def test_speech_credentials_accept_json_text_and_files(tmp_path, monkeypatch):
         with pytest.raises(HTTPException) as caught:
             speech.credentials()
         assert caught.value.status_code == 503
+
+
+TALK = {"source": "vocabulary", "mode": "quiz", "title": "Unit 1", "language": "German", "sourceLanguage": "Deutsch", "targetLanguage": "Englisch",
+        "items": [{"front": "Hund", "back": "dog"}, {"front": "Katze", "back": "cat"}]}
+
+
+@pytest.fixture()
+def live(database, monkeypatch):
+    import voice_talk
+
+    setups = []
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "secret-key")
+    monkeypatch.setattr(config, "VOICE_TALK_FOR_ALL", True)
+    monkeypatch.setattr(voice_talk, "create_token", lambda setup, seconds: setups.append((setup, seconds)) or "auth_tokens/one")
+    with database[1].begin() as connection:
+        connection.execute(text("truncate voice_talks, rate_limit_buckets"))
+    return setups
+
+
+def test_voice_talk_reserves_time_and_returns_what_was_not_used(client, database, live):
+    headers = sign_in(client, "voice-1", ip="10.11.0.1")
+    assert client.get("/api/v1/voice", headers=headers).json() == {"enabled": True, "remainingSeconds": 600, "dailySeconds": 600}
+    started = client.post("/api/v1/voice/talks", json=TALK, headers=headers)
+    assert started.status_code == 200, started.text
+    talk = started.json()
+    assert talk["token"] == "auth_tokens/one" and talk["seconds"] == 600 and "secret-key" not in started.text
+    instructions = live[0][0]["systemInstruction"]["parts"][0]["text"]
+    assert "Hund = dog" in instructions and "Eulio" in instructions
+    # The running conversation holds the whole time, so a second one cannot start.
+    assert client.post("/api/v1/voice/talks", json=TALK, headers=headers).status_code == 429
+    end = f"/api/v1/voice/talks/{talk['id']}/end"
+    report = {"seconds": 120, "audioInputTokens": 1_000_000, "audioOutputTokens": 1_000_000}
+    assert client.post(end, json=report, headers=headers).json() == {"seconds": 120, "costUsd": 15.0, "remainingSeconds": 480}
+    # A second report must not hand back more time.
+    assert client.post(end, json={"seconds": 0}, headers=headers).json()["remainingSeconds"] == 480
+    assert client.post("/api/v1/voice/talks", json=TALK, headers=headers).json()["seconds"] == 480
+
+
+def test_voice_talk_belongs_to_its_account_and_is_closed_to_others(client, live, monkeypatch):
+    owner, stranger = sign_in(client, "voice-2", ip="10.11.0.2"), sign_in(client, "voice-3", ip="10.11.0.3")
+    talk = client.post("/api/v1/voice/talks", json=TALK, headers=owner).json()
+    assert client.post(f"/api/v1/voice/talks/{talk['id']}/end", json={"seconds": 0}, headers=stranger).status_code == 404
+    monkeypatch.setattr(config, "VOICE_TALK_FOR_ALL", False)
+    assert client.get("/api/v1/voice", headers=stranger).json()["enabled"] is False
+    assert client.post("/api/v1/voice/talks", json=TALK, headers=stranger).status_code == 403
+    assert client.post("/api/v1/voice/review", json={"items": TALK["items"], "lines": [{"role": "user", "text": "dog"}]}, headers=stranger).status_code == 403
+    assert client.post("/api/v1/voice/talks", json=TALK).status_code == 401
+
+
+def test_voice_talk_costs_no_time_when_google_fails(client, live, monkeypatch):
+    import voice_talk
+
+    def broken(setup, seconds):
+        raise HTTPException(status_code=503, detail="Voice service could not be reached")
+
+    monkeypatch.setattr(voice_talk, "create_token", broken)
+    headers = sign_in(client, "voice-4", ip="10.11.0.4")
+    assert client.post("/api/v1/voice/talks", json=TALK, headers=headers).status_code == 503
+    assert client.get("/api/v1/voice", headers=headers).json()["remainingSeconds"] == 600
+
+
+def test_voice_review_keeps_only_known_items(client, live, monkeypatch):
+    reply = {"summary": "Gut.", "practiced": [{"item": 2, "result": "unknown", "note": "verwechselt"}, {"item": 2, "result": "known", "note": ""}, {"item": 9, "result": "known", "note": ""}]}
+    monkeypatch.setattr(ai_client, "call_gemini", lambda parts, schema, **kwargs: (gemini_reply(reply), "m"))
+    headers = sign_in(client, "voice-5", ip="10.11.0.5")
+    result = client.post("/api/v1/voice/review", json={"items": TALK["items"], "lines": [{"role": "user", "text": "dog"}]}, headers=headers)
+    assert result.json() == {"summary": "Gut.", "practiced": [{"item": 1, "result": "unknown", "note": "verwechselt"}]}

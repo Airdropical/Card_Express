@@ -28,6 +28,7 @@ import math_skill
 import notes_sync
 import quiz
 import speech
+import voice_talk
 from agent_plan import (
     detect_new_deck_name,
     detect_term_subject,
@@ -317,6 +318,32 @@ def read_aloud(body: speech.SpeechRequest, request: Request, account: Account = 
     """A word (WAV) or sentence (MP3) in one of the app's voices."""
     audio = speech.audio_for(request, db, account, body)
     return Response(content=audio, media_type="audio/wav" if audio.startswith(b"RIFF") else "audio/mpeg", headers={"Cache-Control": "private, max-age=31536000"})
+
+
+@app.get("/api/v1/voice")
+def voice_status(account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    return voice_talk.status_for(db, account)
+
+
+@app.post("/api/v1/voice/talks")
+def start_voice_talk(body: voice_talk.VoiceTalkRequest, request: Request, response: Response, account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    """A token for one spoken conversation; the app connects to Google with it."""
+    response.headers["Cache-Control"] = "no-store"
+    return voice_talk.start(request, db, account, body)
+
+
+@app.post("/api/v1/voice/talks/{talk_id}/end")
+def end_voice_talk(talk_id: UUID, body: voice_talk.VoiceTalkEnd, account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    return voice_talk.finish(db, account, talk_id, body)
+
+
+@app.post("/api/v1/voice/review")
+def review_voice_talk(body: voice_talk.VoiceReviewRequest, request: Request, account: Account = Depends(current_account), db: Session = Depends(get_db)):
+    """What the learner knew and what not, from the transcript the app sends. Nothing of it is stored."""
+    if not voice_talk.allowed(account):
+        raise HTTPException(status_code=403, detail="Voice talks are not enabled for this account")
+    prompt = ai_prompts.voice_review(body.language, [(item.front, item.back) for item in body.items], [(line.role, line.text) for line in body.lines])
+    return voice_talk.clean_review(execute_ai(request, db, account, [{"text": prompt}], voice_talk.REVIEW_SCHEMA), len(body.items))
 
 
 def math_attempts(db: Session, account: Account, topic: Optional[str] = None, limit: int = 200) -> list[MathAttempt]:
