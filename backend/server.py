@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import re
 import secrets
 from contextlib import asynccontextmanager
@@ -32,25 +33,26 @@ import voice_talk
 from agent_plan import (
     detect_new_deck_name,
     detect_term_subject,
-    CARD_ACTION_TYPES,
     CLAIMS_DONE,
     detect_deck_tree_request,
     detect_existing_deck_cards_request,
     detect_new_subdeck_request,
-    enforce_requested_card_count,
-    exact_cards,
     language_name,
     no_action_reply,
     preview_reply,
-    requested_flashcard_count,
     requests_translation_help,
     sanitize_agent_plan,
     drop_known_cards,
     drop_unknown_deck_actions,
+    add_missing_subdecks,
+    ensure_targets_exist,
+    fill_missing_parents,
+    only_cards_requested,
     canonical_folder_names,
     valid_cards,
 )
-from ai_client import daily_limit_for, execute_ai, is_unlimited, requests_in_last_day
+import plan_amounts
+from ai_client import daily_limit_for, execute_ai, has_broken_latex, is_unlimited, requests_in_last_day
 from auth import DUMMY_PASSWORD_HASH, current_account, hash_password, issue_token, pilot_password_ok, verify_password
 from db import Account, Base, DeviceToken, GeneratedTest, MathAttempt, UserProfile, get_db, utcnow  # noqa: F401  (Base is re-exported for tooling)
 from middleware import BodyLimitAndSecurityHeadersMiddleware
@@ -70,6 +72,8 @@ from schemas import (
     EVALUATION_SCHEMA,
     MATH_CHECK_SCHEMA,
     MATH_TASK_SCHEMA,
+    CHAT_REPLY_SCHEMA,
+    MORE_SCHEMAS,
     REPLY_SCHEMA,
     SUMMARY_SCHEMA,
     AgentPlanRequest,
@@ -305,9 +309,21 @@ def multiple_choice_quiz(body: QuizRequest, request: Request, account: Account =
     asked = max(count, min(count + 2, len(picked) - 1)) if has_gaps else count
     prompt = ai_prompts.quiz(body.source, body.focus, body.title.strip() or "my material", asked, quiz.material(picked),
                              body.language, body.sourceLanguage or "the learner's language", body.targetLanguage or "the target language", distractors)
-    result = execute_ai(request, db, account, [{"text": prompt}], QUIZ_SCHEMA)
     vocabulary = items + [item.model_dump() for item in body.distractors] if body.source == "vocabulary" else None
-    questions = quiz.clean(result.get("questions"), count, len(items), vocabulary=vocabulary)
+    questions: list[dict[str, Any]] = []
+    for attempt in range(2):
+        try:
+            result = execute_ai(request, db, account, [{"text": prompt}], QUIZ_SCHEMA)
+        except HTTPException as exc:
+            # Etwa jedes zwölfte Quiz läuft bei der KI in eine Endlosausgabe und wird abgeschnitten: einmal still neu fragen.
+            if attempt == 0 and exc.status_code == 502 and str(exc.detail).startswith(("AI response was cut off", "AI returned")):
+                continue
+            raise
+        questions = quiz.clean(result.get("questions"), count, len(items), vocabulary=vocabulary)
+        if len(questions) >= min(quiz.MIN_QUESTIONS, count):
+            break
+        # Nur Zahlen, keine Inhalte: hilft im Railway-Protokoll zu sehen, ob die KI zu wenig lieferte oder die Prüfung zu viel verwarf.
+        print("Quiz unusable: %d written, %d kept, %d wanted." % (len(result.get("questions") or []), len(questions), count), flush=True)
     if len(questions) < min(quiz.MIN_QUESTIONS, count):
         raise HTTPException(status_code=502, detail="AI did not create a usable quiz; please try again")
     return {"questions": questions}
@@ -400,9 +416,14 @@ def math_task(body: MathTaskRequest, request: Request, account: Account = Depend
     difficulty = body.difficulty or summary["nextDifficulty"]
     weaknesses = ", ".join(dict.fromkeys(summary["recentMistakes"]))[:300]
     avoid = " | ".join(question[:200] for question in body.recentQuestions)
-    prompt = ai_prompts.math_task(body.level, body.topicName, difficulty, language_name(body.language), weaknesses, avoid)
+    prompt = ai_prompts.math_task(body.level, body.topicName, difficulty, language_name(body.language), weaknesses, avoid, math_skill.variation())
     # Niedrige Temperatur: Formeln und Rechenwege werden damit deutlich verlässlicher.
     result = execute_ai(request, db, account, [{"text": prompt}], MATH_TASK_SCHEMA, temperature=0.3)
+    if has_broken_latex(result):
+        # Selten zerlegt die KI einen Befehl („herefore“, „qrt{“). Dann einmal neu statt eine unlesbare Aufgabe zu zeigen.
+        result = execute_ai(request, db, account, [{"text": prompt}], MATH_TASK_SCHEMA, temperature=0.2)
+        if has_broken_latex(result):
+            raise HTTPException(status_code=502, detail="AI did not create a usable exercise; please try again")
     question = str(result.get("question", "")).strip()
     structured = math_steps(result.get("steps"))
     answer = strip_dollars(str(result.get("finalAnswer", "")))
@@ -452,6 +473,12 @@ def math_check(body: MathCheckRequest, request: Request, account: Account = Depe
         score = max(0.0, min(1.0, float(result.get("score", 0))))
     except (TypeError, ValueError):
         score = 0.0
+    try:
+        first_error = max(0, int(result.get("firstErrorStep") or 0))
+    except (TypeError, ValueError):
+        first_error = 0
+    if first_error:
+        score = min(score, 0.8)  # Richtiges Ergebnis nach falschem Schritt ist nicht volle Punktzahl.
     correct = bool(result.get("correct")) and score > 0
     mistake = "" if correct else str(result.get("mistakeSkill", "")).strip()[:120]
     db.add(MathAttempt(
@@ -459,10 +486,6 @@ def math_check(body: MathCheckRequest, request: Request, account: Account = Depe
         level=body.level, topic=body.topic, difficulty=body.difficulty, score=score, mistake_skill=mistake,
     ))
     db.commit()
-    try:
-        first_error = max(0, int(result.get("firstErrorStep") or 0))
-    except (TypeError, ValueError):
-        first_error = 0
     return {
         "correct": correct,
         "score": round(score, 3),
@@ -651,7 +674,8 @@ def tutor(body: TutorRequest, request: Request, account: Account = Depends(curre
     )
     # Im freien Gespräch etwas weniger Zufall: Rechenwege und Formeln werden damit deutlich sauberer.
     temperature = 0.5 if body.mode == "chat" else None
-    return execute_ai(request, db, account, [{"text": prompt}, *attachment_parts(body)], REPLY_SCHEMA, temperature=temperature)
+    schema = CHAT_REPLY_SCHEMA if body.mode == "chat" else REPLY_SCHEMA
+    return execute_ai(request, db, account, [{"text": prompt}, *attachment_parts(body)], schema, temperature=temperature)
 
 
 # Ersatzschreibungen für Umlaute am Wortanfang („Ueben“, „aendern“) und „ae“ mitten im Wort („naehrstoffen“).
@@ -751,25 +775,180 @@ def explicit_card_request(body: AgentPlanRequest, language: str) -> Optional[tup
     Returns (route name, prompt, card count, action without cards, deck path for the preview),
     or None when the request needs the general planner.
     """
-    instruction = body.message + plan_conversation(body)
+    if not only_cards_requested(body.message):
+        return None
+    instruction = body.message + plan_conversation(body) + "\n" + ai_prompts.known_items(body.knownCards[:300], [], [])
     tree = detect_deck_tree_request(body.message)
     if tree:
-        prompt = ai_prompts.new_tree_cards(tree["cardCount"], language, tree["deckName"], tree["subdeckName"], instruction)
+        prompt = ai_prompts.new_tree_cards(min(tree["cardCount"], plan_amounts.BATCH), language, tree["deckName"], tree["subdeckName"], instruction)
         action = {"type": "create_deck_tree", "deckName": tree["deckName"], "subdeckName": tree["subdeckName"]}
         return "new_deck_tree", prompt, tree["cardCount"], action, [tree["deckName"], tree["subdeckName"]]
     subdeck = detect_new_subdeck_request(body.message, body.decks)
     if subdeck:
-        prompt = ai_prompts.new_subdeck_cards(subdeck["cardCount"], language, subdeck["deckName"], subdeck["parentDeck"], instruction)
+        prompt = ai_prompts.new_subdeck_cards(min(subdeck["cardCount"], plan_amounts.BATCH), language, subdeck["deckName"], subdeck["parentDeck"], instruction)
         action = {"type": "create_subdeck", "parentDeck": subdeck["parentDeck"], "deckName": subdeck["deckName"]}
         return "new_subdeck", prompt, subdeck["cardCount"], action, [subdeck["parentDeck"], subdeck["deckName"]]
     existing = detect_existing_deck_cards_request(body.message, body.decks)
     if existing:
-        prompt = ai_prompts.existing_deck_cards(existing["cardCount"], language, existing["deckName"], instruction)
+        prompt = ai_prompts.existing_deck_cards(min(existing["cardCount"], plan_amounts.BATCH), language, existing["deckName"], instruction)
         action = {"type": "create_cards", "deckName": existing["deckName"]}
         if existing["parentDeck"]:
             action["parentDeck"] = existing["parentDeck"]
         return "existing_deck_cards", prompt, existing["cardCount"], action, [existing["deckName"]]
     return None
+
+
+def material_limit(kind: str, body: AgentPlanRequest) -> int:
+    """„Mach 10 Karten aus der PDF“: höchstens so viele; ohne Zahl alles, was in eine Antwort passt."""
+    wanted = plan_amounts.requested_amounts(body.message).totals.get(kind)
+    return min(wanted, ai_prompts.CARD_COPY_BATCH) if wanted else ai_prompts.CARD_COPY_BATCH
+
+
+def complete_plan(plan: dict[str, Any], amounts: plan_amounts.Amounts, body: AgentPlanRequest, language: str,
+                  request: Request, db: Session, account: Account) -> dict[str, Any]:
+    """Genau die gewünschte Menge, ohne Doppeltes: Überzähliges fällt weg, Fehlendes wird nachgefragt."""
+    actions = plan["actions"]
+    if body.revisePlan:
+        if plan_amounts.removes(body.message):
+            plan_amounts.drop_repeats(actions)
+            return plan
+        amounts = plan_amounts.amounts_for_plan(amounts, actions)
+        if plan_amounts.is_additive(body.message):
+            before = previous_amounts(body.revisePlan)
+            amounts = plan_amounts.Amounts({kind: count + before.get(kind, 0) for kind, count in amounts.totals.items()}, amounts.each)
+    else:
+        amounts = plan_amounts.amounts_for_plan(amounts, actions)
+    known_labels = {"cards": body.knownCards, "vocabulary": body.knownVocabulary, "terms": body.knownTerms}
+    changed, capped, missing = False, False, {}
+    for kind in plan_amounts.KINDS:
+        targets = [action for action in actions if plan_amounts.kind_of(action) == kind and (plan_amounts.items_of(action) or kind in amounts.totals)]
+        wanted = amounts.totals.get(kind)
+        # Ohne genannte Zahl bleibt der Vorschlag, wie er ist; nur Karten, die es schon gibt, werden ersetzt.
+        if not targets or (wanted is None and (body.revisePlan or kind != "cards")):
+            continue
+        field, label = plan_amounts.FIELD[kind], plan_amounts.LABEL[kind]
+        known = plan_amounts.Known(kind, [] if body.revisePlan else known_labels[kind])
+        original = [len(plan_amounts.items_of(action)) for action in targets]
+        repeated: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for action in targets:
+            fresh = []
+            for item in plan_amounts.items_of(action):
+                if not plan_amounts.valid_item(kind, item):
+                    continue
+                if str(item[label]) in known:
+                    repeated.append((action, item))
+                    continue
+                known.add(str(item[label]))
+                fresh.append(item)
+            action[field] = fresh
+        # Zielmenge je Gruppe: „je 5 Karten“ gilt pro Deck, sonst zählt die Summe über alle Ziele.
+        if wanted is None:
+            groups = [([action], count) for action, count in zip(targets, original)]
+        elif kind in amounts.each:
+            groups = [([action], wanted) for action in targets]
+        else:
+            groups = [(targets, wanted)]
+        for members, amount in groups:
+            if amount > plan_amounts.MAX_ITEMS:
+                amount, capped = plan_amounts.MAX_ITEMS, True
+            plan_amounts.trim(members, kind, amount)
+            count = lambda: sum(len(plan_amounts.items_of(action)) for action in members)
+            attempts_without_news = 0
+            for _ in range(5):
+                gap = amount - count()
+                if gap <= 0:
+                    break
+                action = min(members, key=lambda item: len(plan_amounts.items_of(item)))
+                own = [str(item.get(label, "")) for member in targets for item in plan_amounts.items_of(member)]
+                taken = own + [text[:160] for text in ([] if body.revisePlan else known_labels[kind][:300])]
+                prompt = ai_prompts.missing_items(kind, min(gap + 3, plan_amounts.BATCH), language, body.sourceLanguage, body.targetLanguage,
+                                                  plan_amounts.target_path(action), taken, body.message + plan_conversation(body))
+                print(f"[TutorAgent][plan] kind={kind} wanted={amount} have={amount - gap}, asking for more", flush=True)
+                try:
+                    result = execute_ai(request, db, account, [{"text": prompt}], MORE_SCHEMAS[kind])
+                except HTTPException:
+                    break  # Was schon da ist, bleibt brauchbar.
+                offered = result.get(field)
+                fresh = []
+                for item in offered if isinstance(offered, list) else []:
+                    if plan_amounts.valid_item(kind, item) and str(item[label]) not in known:
+                        known.add(str(item[label]))
+                        fresh.append(item)
+                action[field] = plan_amounts.items_of(action) + fresh[:gap]
+                changed = changed or bool(fresh)
+                if not fresh:
+                    # Hat der Lernende seine Einträge selbst aufgezählt, bleiben auch die bekannten stehen, die App kennzeichnet sie.
+                    named = [(owner, item) for owner, item in repeated
+                             if any(owner is member for member in members) and plan_amounts.names_item(body.message, str(item[label]))]
+                    for owner, item in named[:gap]:
+                        owner[field] = plan_amounts.items_of(owner) + [item]
+                    attempts_without_news += 1
+                    if named or attempts_without_news == 2:
+                        break
+            if count() < amount:
+                missing[kind] = amount - count()
+        changed = changed or [len(plan_amounts.items_of(action)) for action in targets] != original
+    if re.search(r"\b(?:ohne|keine|without|no)\s+(?:beispiel|example)", body.message, re.IGNORECASE):
+        for action in actions:
+            if plan_amounts.kind_of(action) in ("vocabulary", "terms"):
+                for item in plan_amounts.items_of(action):
+                    item["example"] = ""
+    plan["actions"] = [action for action in actions if not (plan_amounts.kind_of(action) and action.get("type") in ("create_cards", "add_vocabulary", "create_vocabulary_folder", "add_terms") and not plan_amounts.items_of(action))]
+    filled = {str(action.get("deckName", "")).casefold() for action in plan["actions"] if action.get("type") == "create_cards"}
+    emptied = {str(action.get("deckName", "")).casefold() for action in actions if action.get("type") == "create_cards"} - filled
+    # Ein neues Deck, dessen Karten alle wegfielen, soll nicht leer übrig bleiben.
+    plan["actions"] = [action for action in plan["actions"] if not (action.get("type") == "create_deck" and str(action.get("deckName", "")).casefold() in emptied)]
+    if actions and not plan["actions"]:
+        plan["reply"] = ("Zu welchem Thema soll ich das machen? Schreib es dazu, zum Beispiel „5 Karten zur Osmose“." if language == "German"
+                         else "Which topic should I use? Add it to your request, for example '5 cards about osmosis'.")
+    elif changed or missing or capped:
+        plan["reply"] = plan_amounts.proposal_reply(language, plan["actions"], missing, capped)
+    return plan
+
+
+def previous_actions(revised: str) -> list[dict[str, Any]]:
+    """Die Aktionen des offenen Vorschlags, den die App mitschickt."""
+    try:
+        data = json.loads(revised)
+    except ValueError:
+        return []
+    actions = data.get("actions") if isinstance(data, dict) else data
+    return sanitize_agent_plan({"actions": actions if isinstance(actions, list) else []})["actions"]
+
+
+def previous_amounts(revised: str) -> dict[str, int]:
+    """Wie viel der offene Vorschlag schon enthält („noch 5 dazu“ zählt von dort weiter)."""
+    counts: dict[str, int] = {}
+    for action in previous_actions(revised):
+        kind = plan_amounts.kind_of(action)
+        if kind:
+            counts[kind] = counts.get(kind, 0) + len(plan_amounts.items_of(action))
+    return counts
+
+
+def extend_open_plan(body: AgentPlanRequest, language: str, request: Request, db: Session, account: Account) -> Optional[dict[str, Any]]:
+    """„noch 5 Karten dazu“: Der offene Vorschlag bleibt Wort für Wort stehen, nur das Neue kommt von der KI.
+
+    Beim Umschreiben des ganzen Vorschlags ließ das Modell gelegentlich die Karten weg, um die es ging. None, wenn mehr verlangt ist.
+    """
+    if not plan_amounts.only_adds(body.message):
+        return None
+    actions = previous_actions(body.revisePlan or "")
+    before = previous_amounts(body.revisePlan or "")
+    amounts = plan_amounts.amounts_for_plan(plan_amounts.requested_amounts(body.message), actions)
+    if not amounts.totals or amounts.each or any(not before.get(kind) for kind in amounts.totals):
+        return None
+    print(f"[TutorAgent][plan] route=extend_open_plan adds={amounts.totals}", flush=True)
+    plan = complete_plan({"reply": "", "actions": actions}, plan_amounts.requested_amounts(body.message), body, language, request, db, account)
+    after = {kind: sum(len(plan_amounts.items_of(action)) for action in plan["actions"] if plan_amounts.kind_of(action) == kind) for kind in amounts.totals}
+    added = {kind: after[kind] - before[kind] for kind in after}
+    if not any(count > 0 for count in added.values()):
+        return None
+    german = language == "German"
+    news = (" und " if german else " and ").join(plan_amounts.amount_text(language, kind, count) for kind, count in added.items() if count > 0)
+    totals = (" und " if german else " and ").join(plan_amounts.amount_text(language, kind, count) for kind, count in after.items())
+    plan["reply"] = f"{news} mehr im Vorschlag, jetzt {totals}." if german else f"{news} added to the proposal, now {totals}."
+    return plan
 
 
 @app.post("/api/agent-plan")
@@ -786,7 +965,7 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
         prompt = ai_prompts.cards_from_material(language, "the new deck " + new_deck, body.message, excluded)
         print(f"[TutorAgent][plan] route=new_deck_from_material excluded={len(body.excludeTerms)}", flush=True)
         result = execute_ai(request, db, account, [{"text": prompt}, *attached], CARD_SCHEMA)
-        cards = drop_known_cards(valid_cards(result.get("cards")), body.excludeTerms)[: ai_prompts.CARD_COPY_BATCH]
+        cards = drop_known_cards(valid_cards(result.get("cards")), body.excludeTerms)[: material_limit("cards", body)]
         if not cards:
             if body.excludeTerms:
                 return {"reply": "", "actions": []}
@@ -819,7 +998,7 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
                 continue
             seen.add(term.casefold())
             entries.append({"term": term[:200], "definition": definition[:800], "example": str(entry.get("example", "")).strip()[:400]})
-        entries = entries[: ai_prompts.CARD_COPY_BATCH]
+        entries = entries[: material_limit("terms", body)]
         if not entries:
             if body.excludeTerms:
                 return {"reply": "", "actions": []}
@@ -834,7 +1013,7 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
         prompt = ai_prompts.cards_from_material(language, "the deck " + " › ".join(path), body.message, excluded)
         print(f"[TutorAgent][plan] route={route}_from_material excluded={len(body.excludeTerms)}", flush=True)
         result = execute_ai(request, db, account, [{"text": prompt}, *attached], CARD_SCHEMA)
-        cards = drop_known_cards(valid_cards(result.get("cards")), body.excludeTerms)[: ai_prompts.CARD_COPY_BATCH]
+        cards = drop_known_cards(valid_cards(result.get("cards")), body.excludeTerms)[: material_limit("cards", body)]
         if not cards:
             if body.excludeTerms:
                 return {"reply": "", "actions": []}  # Weiterfragen: Es ist nichts mehr übrig.
@@ -845,12 +1024,16 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
         route, prompt, count, action, path = explicit
         print(f"[TutorAgent][plan] route={route} cards={count} attachment={bool(attached)}", flush=True)
         result = execute_ai(request, db, account, [{"text": prompt}, *attached], CARD_SCHEMA)
-        action["cards"] = exact_cards(result, count)
-        return {"reply": preview_reply(language, path, count), "actions": [action]}
+        action["cards"] = valid_cards(result.get("cards"))
+        plan = {"reply": preview_reply(language, path, count), "actions": [action]}
+        return complete_plan(plan, plan_amounts.Amounts({"cards": count}), body, language, request, db, account)
 
-    # Mit Anhang ist eine genannte Zahl nur ein Hinweis: Es zählt, was im Material steht.
-    requested_count = None if body.revisePlan or attached else requested_flashcard_count(body.message)
-    print(f"[TutorAgent][plan] route=general mode={body.mode!r} known_decks={len(body.decks)} requested_cards={requested_count or '-'}", flush=True)
+    if body.revisePlan:
+        extended = extend_open_plan(body, language, request, db, account)
+        if extended:
+            return extended
+    amounts = plan_amounts.requested_amounts(body.message)
+    print(f"[TutorAgent][plan] route=general mode={body.mode!r} known_decks={len(body.decks)} requested={amounts.totals or amounts.bare or '-'}", flush=True)
     decks = "\n".join(deck[:120] for deck in body.decks)
     folders = "\n".join(folder[:120] for folder in body.vocabularyFolders)
     calendar_entries = "\n".join(entry[:160] for entry in body.calendarEntries)
@@ -858,24 +1041,53 @@ def tutor_agent_plan(body: AgentPlanRequest, request: Request, account: Account 
     term_subjects = "\n".join(subject[:120] for subject in body.termSubjects)
     prompt = ai_prompts.agent_plan(language, body.mode, body.sourceLanguage, body.targetLanguage, decks, folders, body.message,
                                    calendar_entries, body.today or "", exclude_terms, term_subjects, body.revisePlan or "",
-                                   plan_conversation(body))
-    plan = sanitize_agent_plan(execute_ai(request, db, account, [{"text": prompt}, *attached], AGENT_PLAN_SCHEMA))
+                                   plan_conversation(body),
+                                   ai_prompts.known_items(body.knownCards[:300], body.knownVocabulary[:300], body.knownTerms[:300]))
+    def ask(extra: str = "") -> dict[str, Any]:
+        answer = execute_ai(request, db, account, [{"text": prompt + extra}, *attached], AGENT_PLAN_SCHEMA)
+        return sanitize_agent_plan(fill_missing_parents(answer, body.message, body.decks))
+
+    plan = ask()
     if attached and not plan["actions"] and not body.excludeTerms and not body.revisePlan:
         # Mit Anhang gibt es fast immer etwas zu übernehmen: Ein leerer Vorschlag war meist ein Aussetzer. Einmal nachfragen.
         print("[TutorAgent][plan] empty plan with attachment, asking again", flush=True)
-        plan = sanitize_agent_plan(execute_ai(request, db, account, [{"text": prompt}, *attached], AGENT_PLAN_SCHEMA))
+        plan = ask()
+    elif not attached and not body.revisePlan and not plan["actions"] and amounts.totals:
+        # Eine Menge ist genannt, aber nichts Brauchbares kam zurück: einmal nachfragen statt einen leeren Vorschlag anzukündigen.
+        print("[TutorAgent][plan] empty plan for a counted request, asking again", flush=True)
+        plan = ask("\nREMINDER: return every requested part as an action with all name fields filled. A subdeck of an existing deck needs parentDeck and deckName.")
+    elif not attached and not body.revisePlan and plan["actions"]:
+        # „5 Karten und 5 Vokabeln und 5 Begriffe“: Fehlt eine Art ganz, einmal ausdrücklich nachfragen.
+        absent = [kind for kind in amounts.totals if kind not in {plan_amounts.kind_of(action) for action in plan["actions"]}]
+        if absent:
+            print(f"[TutorAgent][plan] missing kinds {absent}, asking again", flush=True)
+            reminder = ("\nREMINDER: your previous plan left out " + ", ".join({"cards": "the flashcards", "vocabulary": "the vocabulary", "terms": "the glossary terms"}[kind] for kind in absent)
+                        + ". Return the complete plan with an action for every part of the request.")
+            again = ask(reminder)
+            if len({plan_amounts.kind_of(action) for action in again["actions"]}) > len({plan_amounts.kind_of(action) for action in plan["actions"]}):
+                plan = again
+    if body.revisePlan and plan["actions"] and not plan_amounts.removes(body.message) and not re.search(r"\b(?:nur|only|statt\w*|instead)\b", body.message, re.IGNORECASE):
+        # Verschwundene Teile, von denen keine Rede war, kommen zurück.
+        kept = {plan_amounts.kind_of(action) or action.get("type") for action in plan["actions"]}
+        plan["actions"] += [action for action in previous_actions(body.revisePlan) if (plan_amounts.kind_of(action) or action.get("type")) not in kept]
     plan = drop_unknown_deck_actions(plan, body.decks)
     plan = canonical_folder_names(plan, body.vocabularyFolders)
+    plan = ensure_targets_exist(plan, body.decks, body.termSubjects)
+    if not attached and not body.revisePlan:
+        plan = add_missing_subdecks(plan, body.message, body.decks)
     if attached and body.excludeTerms:
         for action in plan["actions"]:
             if action.get("cards"):
                 action["cards"] = drop_known_cards(action["cards"], body.excludeTerms)
         # Eine Kartenaktion, die nur aus schon vorhandenen Karten bestand, fällt ganz weg.
         plan["actions"] = [action for action in plan["actions"] if not (action.get("type") == "create_cards" and not action.get("cards"))]
-    if requested_count is not None:
-        generated_count = sum(len(action.get("cards") or []) for action in plan["actions"] if action.get("type") in CARD_ACTION_TYPES)
-        print(f"[TutorAgent][plan] requested_cards={requested_count} generated_cards={generated_count}", flush=True)
-        plan = enforce_requested_card_count(plan, requested_count)
+    if attached:
+        for kind in ("cards", "terms"):
+            if kind in amounts.totals and kind not in amounts.each:
+                plan_amounts.trim(plan["actions"], kind, material_limit(kind, body))
+        plan["actions"] = [action for action in plan["actions"] if action.get("type") not in ("create_cards", "add_terms") or plan_amounts.items_of(action)]
+    else:
+        plan = complete_plan(plan, amounts, body, language, request, db, account)
     if not plan["actions"] and CLAIMS_DONE.search(str(plan.get("reply", ""))):
         plan["reply"] = no_action_reply(language)
     return plan

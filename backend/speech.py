@@ -76,7 +76,7 @@ STABLE_VOICES = {
     "es-ES": "FG", "fi-FI": "BB", "fr-FR": "FG", "hu-HU": "BB", "it-IT": "EF", "ja-JP": "AC", "ko-KR": "AC", "nb-NO": "FG",
     "nl-NL": "FG", "pl-PL": "FG", "pt-BR": "AB", "ro-RO": "BB", "ru-RU": "CD", "sv-SE": "AC", "tr-TR": "AB", "uk-UA": "BB",
 }
-MALE_VOICES = {"Achird", "Puck"}
+MALE_VOICES = {"Achird", "Charon", "Puck"}
 
 _token: Optional[str] = None
 _token_issued_at = 0.0
@@ -87,7 +87,8 @@ class SpeechRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
     language: str = Field(max_length=12)
-    voice: Literal["Achernar", "Leda", "Achird"] = "Leda"
+    # Charon only speaks in conversations; the settings play a sample of it.
+    voice: Literal["Achernar", "Leda", "Achird", "Charon"] = "Leda"
 
 
 def _unavailable() -> HTTPException:

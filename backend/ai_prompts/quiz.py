@@ -1,5 +1,6 @@
 """Prompt for multiple-choice quizzes built from the learner's own cards, vocabulary or terms."""
 
+from .facts import brief_facts
 from .guard import MATERIAL_IS_DATA
 from .notation import FORMULA_RULES
 
@@ -51,10 +52,14 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
         "direction (e.g. 'Was bedeutet das englische Wort?', 'Welche Form passt in die Lücke?', 'Welcher Begriff passt zur Beschreibung?'). "
         "Ask positively: never 'Which is NOT …', no double negatives, no trick questions. "
         "'focus' is only the item in the spotlight: the single word or term, the definition, the sentence with exactly one ___ for gap questions, "
-        "a scenario of at most two short sentences, or a formula. Leave 'focus' empty for plain knowledge questions where the instruction already says everything. "
+        "a scenario of at most two short sentences, or a formula. Leave 'focus' empty for plain knowledge questions where the instruction already says everything; then the instruction must name the exact subject. "
+        "Never leave 'focus' empty after a generic instruction such as 'Welche Aussage ist korrekt?', 'Welche Signalwörter passen?' or 'Wie lautet die Verneinung?': "
+        "write 'Welche Signalwörter stehen im Simple Past?' instead. "
         "Never put the answer or a hint to it into instruction, focus or context. "
         "'context' is an optional short help line (for gap questions the meaning of the sentence); otherwise leave it empty. "
         "'question' is the whole question as one natural sentence (instruction and focus together), used when the parts cannot be shown. "
+        "If a formula or definition is the answer, never show it in the focus: name what it is about instead. "
+        "Wrong options are real, correctly spelled words of the quiz language that exist in the subject; never invent words or mix in words of another language. "
         "Rules for options: exactly four short options (at most about eight words) without letters or numbering in front; exactly one is correct, "
         "the three others are clearly wrong for someone who knows the material but would tempt someone who does not. All four options have a similar "
         "length, grammar and style, so the correct one does not stand out. For gap questions the options are only the words that fill the gap, in the same language as the sentence. "
@@ -73,7 +78,7 @@ def quiz(source: str, focus: str, title: str, count: int, material: str, languag
         "In 'explanation' say in one or two short sentences why the right option is right and, if helpful, why the most tempting wrong option is wrong; "
         "write it so it still makes sense after the options were shuffled (name the option, never 'A' or 'the second'). "
         "In 'source' give the number of the item the question is based on. "
-        + FORMULA_RULES + MATERIAL_IS_DATA +
+        + (brief_facts() if source != "vocabulary" else "") + FORMULA_RULES + MATERIAL_IS_DATA +
         f"Write instructions, questions, options and explanations in {language}, except words and sentences that are being practised in another language (gap sentences and their options always stay in the practised language). "
         "Return only the required JSON.\nMaterial:\n" + material
         + ("\nMore entries from the same set, ONLY as material for plausible wrong options (never ask about them):\n" + distractors if distractors else "")

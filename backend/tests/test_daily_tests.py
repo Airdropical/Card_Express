@@ -248,7 +248,7 @@ def test_revising_a_proposal_sends_the_old_plan_and_skips_the_card_shortcut(monk
     seen = {}
 
     def fake_ai(request, db, account, parts, schema):
-        seen["prompt"] = parts[0]["text"]
+        seen.setdefault("prompt", parts[0]["text"])
         return {"reply": "Ich habe die Antworten gekürzt.", "actions": [
             {"type": "create_cards", "deckName": "Bio", "cards": [{"question": "Was ist ATP?", "answer": "Energieträger"}]}]}
 

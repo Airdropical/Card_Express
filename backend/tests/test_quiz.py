@@ -111,3 +111,58 @@ def test_vocabulary_prompt_fixes_the_language_of_gap_options():
     for focus in ("grammar", "mixed"):
         prompt = ai_prompts.quiz("vocabulary", focus, "Unit 5", 5, "0. erreichen — achieve", "Deutsch", "Deutsch", "Englisch")
         assert "AND all four options are in Englisch" in prompt and "Never offer Deutsch words" in prompt
+
+
+def test_questions_that_show_their_own_answer_are_dropped():
+    def card(focus, options, instruction="Welcher Begriff passt?", kind="term"):
+        return {"kind": kind, "instruction": instruction, "focus": focus, "question": instruction + focus, "options": options, "correct": 0, "explanation": "", "source": 0}
+    raw = [
+        card("Die Osmose lässt Wasser durch eine Membran", ["Osmose", "Diffusion", "Meiose", "Mitose"]),
+        card("$x^{2} + 1$", ["x^2+1", "x^2", "x", "1"], "Welche Formel ist richtig?"),
+        card("Was ist größer, Bundestag oder Bundesrat?", ["Bundestag", "Bundesrat", "Landtag", "Kreistag"]),  # beide genannt: in Ordnung
+        card("Wasser wandert durch eine Membran", ["Osmose", "Diffusion", "Meiose", "Mitose"]),
+    ]
+    assert [q["focus"] for q in quiz.clean(raw, 10, 1, rng=random.Random(1))] == [raw[2]["focus"], raw[3]["focus"]]
+
+
+def test_eulio_knows_today_and_the_changed_facts():
+    from datetime import date
+
+    import ai_prompts
+    from ai_prompts.facts import current_knowledge
+    assert "Friday, 2026-12-25" in current_knowledge(date(2026, 12, 25))
+    chat = ai_prompts.tutor_conversation("chat", "German", "German", "English", "", "", "", "Wer ist Kanzler?")
+    cards = ai_prompts.new_subdeck_cards(5, "German", "Bundestag", "Politik", "5 Karten")
+    more = ai_prompts.missing_items("cards", 3, "German", "German", "English", "Politik", [], "5 Karten")
+    for prompt in (chat, cards, more):
+        assert "Merz" in prompt and "630 seats" in prompt and "Today is" in prompt
+    assert "Hausaufgabe" in chat and "116 111" in chat
+    assert "Never use LaTeX" in cards and "Never use LaTeX" in more
+
+
+def test_html_entities_in_formulas_become_plus_minus():
+    from ai_client import tidy_ai_text
+    assert tidy_ai_text(r"$$x = \frac{-b &plus; &minus; \sqrt{D}}{2a}$$") == r"$$x = \frac{-b ± \sqrt{D}}{2a}$$"
+    assert tidy_ai_text("Tom & Jerry") == "Tom & Jerry"
+
+
+def test_a_generic_instruction_is_replaced_by_the_whole_question():
+    raw = [{"kind": "fact", "instruction": "Welche Signalwörter passen?", "focus": "", "question": "Welche Signalwörter stehen im Simple Past?",
+            "options": ["yesterday, ago", "just, yet", "now", "tomorrow"], "correct": 0, "explanation": "", "source": 0}]
+    assert quiz.clean(raw, 1, 1)[0]["instruction"] == "Welche Signalwörter stehen im Simple Past?"
+
+
+def test_an_answer_in_the_focus_is_hidden_when_the_question_stands_alone():
+    options = ["Immunität", "Indemnität", "Fraktion", "Mandat"]
+    alone = {"kind": "term", "instruction": "Welcher Begriff passt?", "focus": "Immunität", "question": "Welcher Begriff beschreibt den Schutz vor Strafverfolgung?",
+             "options": options, "correct": 0, "explanation": "", "source": 0}
+    leaking = {**alone, "question": "Welcher Begriff passt zu Immunität?"}
+    [kept] = quiz.clean([alone], 1, 1)
+    assert kept["focus"] == "" and kept["instruction"] == "Welcher Begriff beschreibt den Schutz vor Strafverfolgung?"
+    assert quiz.clean([leaking], 1, 1) == []
+
+
+def test_grading_knows_the_changed_facts():
+    import ai_prompts
+    prompt = ai_prompts.evaluate_answer("Deutsch", "Wer ist Staatsoberhaupt?", "Der Bundespräsident.", "Olaf Scholz")
+    assert "Friedrich Merz" in prompt and prompt.index("Friedrich Merz") < prompt.index("Learner response: ")

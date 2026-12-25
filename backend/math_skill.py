@@ -5,6 +5,7 @@ Pure functions over recent attempts, so they can be tested without a database.
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
@@ -56,3 +57,20 @@ def label(score: Optional[float], attempts: int) -> str:
     if attempts >= 2 and score < 0.5:
         return "weakness"
     return "practising"
+
+
+_SHAPES = (
+    "a plain calculation.",
+    "a short everyday situation (sport, shopping, travel, building) the learner has to translate into maths.",
+    "a reverse task: the result or a property is given, a missing quantity is wanted.",
+    "a task about a graph, table or figure described in one sentence.",
+    "a comparison or decision that needs a calculation.",
+)
+
+
+def variation(rng: random.Random | None = None) -> str:
+    """Zufällige Vorgabe für die nächste Aufgabe: Bei niedriger Temperatur kämen sonst immer dieselben Zahlen."""
+    rng = rng or random.Random()
+    numbers = rng.sample(range(2, 13), 2)
+    signs = [number if rng.random() < 0.6 else -number for number in numbers]
+    return f"make it {rng.choice(_SHAPES)} Let the numbers {signs[0]} and {signs[1]} play a role (as solution, coefficient or given value) where the topic allows it."

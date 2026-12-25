@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import socket
@@ -170,9 +171,9 @@ def call_gemini(parts: list[dict[str, Any]], schema: dict[str, Any], temperature
 
 # LaTeX-Befehle, die mit einem gültigen JSON-Escape beginnen (\frac → Seitenvorschub + „rac“, \times → Tab + „imes“).
 _ESCAPE_WORDS = {
-    "n": {"eq", "e", "abla", "ot", "u", "eg", "i", "ewline", "leq", "geq"},
-    "t": {"imes", "ext", "an", "heta", "au", "o", "ilde", "riangle", "extbf", "extit", "frac", "op"},
-    "r": {"ight", "ho", "m", "ightarrow", "angle", "ceil", "floor"},
+    "n": {"eq", "e", "abla", "ot", "u", "eg", "i", "ewline", "leq", "geq", "otin", "mid", "parallel", "exists"},
+    "t": {"imes", "ext", "an", "heta", "au", "o", "ilde", "riangle", "extbf", "extit", "extrm", "frac", "op", "herefore", "anh", "riangleq"},
+    "r": {"ight", "ho", "m", "ightarrow", "angle", "ceil", "floor", "oot"},
 }
 _ESCAPE = re.compile(r'\\(\\|"|/|u[0-9a-fA-F]{4}|[a-zA-Z]+|.)', re.S)
 
@@ -195,6 +196,21 @@ def repair_latex_escapes(raw: str) -> str:
     return _ESCAPE.sub(fix, raw)
 
 
+# Reste zerstörter Befehle („herefore“, „qrt{“) und ein Akzent über einem ganzen \text: Solche Formeln kann niemand lesen.
+_BROKEN_LATEX = re.compile(r"(?<![\\a-zA-Z])(?:herefore|imes|rac\{|dfrac\{|qrt[\[{]|sqrt\{|oot[\[{]|ext\{|cdot|ightarrow|eq\{)|\\text\{qrt|\\(?:bar|hat|vec)\{\\text")
+
+
+def has_broken_latex(value: Any) -> bool:
+    """Enthält ein Text (auch verschachtelt) beschädigte Formeln oder ungleiche geschweifte Klammern?"""
+    if isinstance(value, str):
+        return bool(_BROKEN_LATEX.search(value)) or value.count("{") != value.count("}")
+    if isinstance(value, list):
+        return any(has_broken_latex(item) for item in value)
+    if isinstance(value, dict):
+        return any(has_broken_latex(item) for item in value.values())
+    return False
+
+
 # Kyrillische Zeichen, die wie lateinische aussehen; in Formeln schreibt die KI sie gelegentlich (сin statt sin).
 _LOOKALIKES = str.maketrans("аеорсухіАЕОРСХКМТВН", "aeopcyxiAEOPCXKMTBH")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
@@ -204,7 +220,8 @@ _NON_COMMAND = re.compile(r"\\+(?=[^\x00-\x7f])")
 def tidy_ai_text(value: Any) -> Any:
     """Steuerzeichen entfernen und verwechselbare Buchstaben in $…$-Formeln vereinheitlichen; Text außerhalb bleibt unverändert."""
     if isinstance(value, str):
-        text = _CONTROL.sub("", value)
+        # Manchmal kommen Zeichen als HTML an (&plus; &minus;); in der App stünde das wörtlich da.
+        text = _CONTROL.sub("", html.unescape(value) if "&" in value else value)
         if "$" not in text:
             return text
         # „$$…$$$“: ein überzähliges Dollarzeichen würde alle folgenden Formeln verschieben.
@@ -216,6 +233,7 @@ def tidy_ai_text(value: Any) -> Any:
                 inside = part if inside is None else (None if part == inside else inside)
             elif inside is not None:
                 part = _NON_COMMAND.sub("", part).translate(_LOOKALIKES)
+                part = re.sub(r"\+ ?− ?(?=\\sqrt|√)", "± ", part)
             result.append(part)
         return "".join(result)
     if isinstance(value, list):

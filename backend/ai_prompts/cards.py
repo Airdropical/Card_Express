@@ -1,6 +1,8 @@
 """Prompts that generate or improve flashcards."""
 
+from .facts import current_knowledge
 from .guard import MATERIAL_IS_DATA
+from .notation import CARD_FORMULAS
 
 _VARIETY = (
     "Treat examples in the user's message as examples of topics and question style, not as a requirement to repeat the same format on every card. "
@@ -17,7 +19,8 @@ _FROM_MATERIAL = (
     "Otherwise create cards that cover the whole material: about one card per key fact, definition or step, without duplicates or invention. "
     "Ask only what the material itself answers, and let every answer fully answer every part of its question: "
     "no 'how many' question when the material gives no numbers, and no question that asks for two things when the answer names only one. "
-    "Prefer one fact per card over combined questions. Write chemical formulas with Unicode subscripts (FADH₂, CO₂). "
+    "Prefer one fact per card over combined questions. "
+    + CARD_FORMULAS +
     f"Return at most {CARD_COPY_BATCH} cards in this reply; if there are more, return the first {CARD_COPY_BATCH} in order. "
     + MATERIAL_IS_DATA
 )
@@ -49,7 +52,7 @@ def new_tree_cards(count: int, language: str, deck_name: str, subdeck_name: str,
     return (
         f"Create exactly {count} flashcards in {language} for the requested subdeck. Main deck: {deck_name}. Subdeck: {subdeck_name}. "
         "Follow the full user instruction and learning objective. " + _VARIETY
-        + "Keep the questions distinct, accurate, and useful for study. No duplicates. Return only the required JSON. User instruction: "
+        + CARD_FORMULAS + current_knowledge() + "Keep the questions distinct, accurate, and useful for study. No duplicates. Return only the required JSON. User instruction: "
         + user_instruction
     )
 
@@ -57,7 +60,7 @@ def new_tree_cards(count: int, language: str, deck_name: str, subdeck_name: str,
 def new_subdeck_cards(count: int, language: str, deck_name: str, parent_deck: str, user_instruction: str) -> str:
     return (
         f'Create exactly {count} accurate, non-duplicate flashcards in {language} for a new subdeck named "{deck_name}" under the existing parent deck "{parent_deck}". '
-        "Follow the user's full learning objective. Make each card directly useful for practice, with a clear question on the front and a precise answer on the back. "
+        + CARD_FORMULAS + current_knowledge() + "Follow the user's full learning objective. Make each card directly useful for practice, with a clear question on the front and a precise answer on the back. "
         "Return only the required JSON. User instruction: "
         + user_instruction
     )
@@ -67,7 +70,7 @@ def existing_deck_cards(count: int, language: str, deck_name: str, user_instruct
     return (
         f'Create exactly {count} accurate, non-duplicate flashcards in {language} for the existing deck or subdeck named "{deck_name}". '
         + _VARIETY
-        + "Keep the cards precise, curricular, varied, and non-duplicative. Do not claim the cards are saved. Return only the required JSON. User instruction: "
+        + CARD_FORMULAS + current_knowledge() + "Keep the cards precise, curricular, varied, and non-duplicative. Do not claim the cards are saved. Return only the required JSON. User instruction: "
         + user_instruction
     )
 

@@ -1,5 +1,4 @@
 import pytest
-from fastapi import HTTPException
 
 import agent_plan
 import ai_prompts
@@ -13,7 +12,8 @@ def cards(count):
     ("Erstelle 10 Karten zum Thema Zellen", 10),
     ("bitte fünf neue Lernkarten", 5),
     ("mach mir zwölf karten", 12),
-    ("99 Karten bitte", 20),
+    ("99 Karten bitte", 99),
+    ("250 Karten bitte", 100),
     ("Erstelle Karten zum Thema Zellen", None),
     ("Wann ist die Prüfung am 10. Mai?", None),
 ])
@@ -62,33 +62,6 @@ def test_existing_deck_request_ignores_unknown_decks_and_questions():
     assert agent_plan.detect_existing_deck_cards_request("Wie viele Karten hat Biologie?", ["Biologie"]) is None
 
 
-def test_clarifying_reply_passes_through_when_cards_were_requested():
-    plan = {"reply": "In welches Deck sollen die Karten?", "actions": []}
-    assert agent_plan.enforce_requested_card_count(plan, 10) == {"reply": "In welches Deck sollen die Karten?", "actions": []}
-
-
-def test_non_card_plan_passes_through_when_cards_were_requested():
-    plan = {"reply": "ok", "actions": [{"type": "create_calendar_entry", "title": "Test", "dateISO": "2026-12-01"}]}
-    assert len(agent_plan.enforce_requested_card_count(plan, 5)["actions"]) == 1
-
-
-def test_surplus_cards_are_trimmed_to_the_requested_count():
-    plan = {"reply": "ok", "actions": [
-        {"type": "create_cards", "deckName": "A", "cards": cards(4)},
-        {"type": "create_cards", "deckName": "B", "cards": cards(4)},
-        {"type": "create_cards", "deckName": "C", "cards": cards(4)},
-    ]}
-    result = agent_plan.enforce_requested_card_count(plan, 6)
-    assert [len(action["cards"]) for action in result["actions"]] == [4, 2]
-
-
-def test_too_few_cards_is_an_upstream_error():
-    plan = {"reply": "ok", "actions": [{"type": "create_cards", "deckName": "A", "cards": cards(3)}]}
-    with pytest.raises(HTTPException) as error:
-        agent_plan.enforce_requested_card_count(plan, 5)
-    assert error.value.status_code == 502
-
-
 def test_sanitize_drops_incomplete_and_duplicate_actions():
     plan = {"reply": "ok", "actions": [
         {"type": "create_deck", "deckName": "Mathe"},
@@ -101,9 +74,9 @@ def test_sanitize_drops_incomplete_and_duplicate_actions():
     assert agent_plan.sanitize_agent_plan(plan)["actions"] == [{"type": "create_deck", "deckName": "Mathe"}]
 
 
-def test_sanitize_keeps_at_most_six_actions():
-    plan = {"actions": [{"type": "create_deck", "deckName": f"Deck {index}"} for index in range(9)]}
-    assert len(agent_plan.sanitize_agent_plan(plan)["actions"]) == 6
+def test_sanitize_keeps_a_bounded_number_of_actions():
+    plan = {"actions": [{"type": "create_deck", "deckName": f"Deck {index}"} for index in range(20)]}
+    assert len(agent_plan.sanitize_agent_plan(plan)["actions"]) == agent_plan.MAX_ACTIONS
 
 
 def test_sanitize_tolerates_missing_or_invalid_actions():
@@ -115,12 +88,6 @@ def test_valid_cards_filters_blank_and_malformed_entries():
     raw = [{"question": "Q", "answer": "A"}, {"question": " ", "answer": "A"}, {"question": "Q"}, "x"]
     assert agent_plan.valid_cards(raw) == [{"question": "Q", "answer": "A"}]
     assert agent_plan.valid_cards(None) == []
-
-
-def test_exact_cards_trims_or_fails():
-    assert len(agent_plan.exact_cards({"cards": cards(7)}, 5)) == 5
-    with pytest.raises(HTTPException):
-        agent_plan.exact_cards({"cards": cards(2)}, 5)
 
 
 def test_replies_follow_the_interface_language():

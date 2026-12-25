@@ -188,7 +188,7 @@ class DeskEulioRequest(BaseModel):
 class TutorRequest(AttachmentFields):
     question: str = Field(default="", max_length=1_500)
     answer: str = Field(default="", max_length=9_000)
-    message: str = Field(min_length=1, max_length=1_500)
+    message: str = Field(min_length=1, max_length=4_000)
     history: list[TutorHistoryItem] = Field(default_factory=list, max_length=10)
     language: str = Field(default="German", max_length=60)
     mode: str = Field(default="chat", max_length=24)
@@ -197,7 +197,7 @@ class TutorRequest(AttachmentFields):
 
 
 class AgentPlanRequest(AttachmentFields):
-    message: str = Field(min_length=1, max_length=1_500)
+    message: str = Field(min_length=1, max_length=4_000)
     decks: list[str] = Field(default_factory=list, max_length=100)
     language: str = Field(default="German", max_length=60)
     mode: str = Field(default="automatic", max_length=40)
@@ -216,7 +216,10 @@ class AgentPlanRequest(AttachmentFields):
     revisePlan: str | None = Field(default=None, max_length=60_000)
     # The chat so far, so "mach mir daraus Karten" refers to the topic just discussed.
     history: list[TutorHistoryItem] = Field(default_factory=list, max_length=10)
-
+    # What the learner already has near the likely targets, so "noch 5" brings something new.
+    knownCards: list[str] = Field(default_factory=list, max_length=1_000)
+    knownVocabulary: list[str] = Field(default_factory=list, max_length=1_000)
+    knownTerms: list[str] = Field(default_factory=list, max_length=1_000)
 
 class SummaryCard(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -278,8 +281,18 @@ DESK_REVIEW_SCHEMA = {"type": "OBJECT", "properties": {
     "tip": {"type": "STRING"}}, "required": ["claims", "good", "missing", "wrong", "tip"],
     "propertyOrdering": ["claims", "good", "missing", "wrong", "tip"]}
 REPLY_SCHEMA = {"type": "OBJECT", "properties": {"reply": {"type": "STRING"}}, "required": ["reply"]}
+# Im freien Gespräch meldet Eulio, wenn die Nachricht in Wahrheit ein Auftrag war („und noch mal 5“). Die App plant ihn dann.
+CHAT_REPLY_SCHEMA = {"type": "OBJECT", "properties": {
+    "isTask": {"type": "BOOLEAN", "description": "true if the latest message orders something to be created, added, changed or removed in the app"},
+    "reply": {"type": "STRING"}}, "required": ["isTask", "reply"], "propertyOrdering": ["isTask", "reply"]}
 SUMMARY_SCHEMA = {"type": "OBJECT", "properties": {"summary": {"type": "STRING"}}, "required": ["summary"]}
 VOCABULARY_DRAFT_SCHEMA = {"type": "OBJECT", "properties": {"term": {"type": "STRING"}, "translation": {"type": "STRING"}, "pronunciation": {"type": "STRING"}, "example": {"type": "STRING"}, "synonyms": {"type": "ARRAY", "items": {"type": "STRING"}}, "difficulty": {"type": "INTEGER"}}, "required": ["term", "translation", "pronunciation"]}
+# Nachschub für einen Vorschlag, der zu kurz ausfiel.
+MORE_SCHEMAS = {
+    "cards": CARD_SCHEMA,
+    "vocabulary": {"type": "OBJECT", "properties": {"vocabularyEntries": {"type": "ARRAY", "items": VOCABULARY_DRAFT_SCHEMA}}, "required": ["vocabularyEntries"]},
+    "terms": {"type": "OBJECT", "properties": {"termEntries": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {"term": {"type": "STRING"}, "definition": {"type": "STRING"}, "example": {"type": "STRING"}}, "required": ["term", "definition"]}}}, "required": ["termEntries"]},
+}
 MATH_TASK_SCHEMA = {
     "type": "OBJECT",
     "properties": {

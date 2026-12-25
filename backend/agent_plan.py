@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from fastapi import HTTPException
+from plan_amounts import MAX_ITEMS, requested_amounts
 
 
 def language_name(value: str) -> str:
@@ -48,26 +48,12 @@ def detect_deck_tree_request(message: str) -> dict[str, Any] | None:
 
 
 def requested_flashcard_count(message: str) -> int | None:
-    number_words = {
-        "ein": 1, "eine": 1, "einen": 1, "eins": 1, "zwei": 2, "drei": 3, "vier": 4,
-        "fünf": 5, "funf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10,
-        "elf": 11, "zwölf": 12, "zwolf": 12, "dreizehn": 13, "vierzehn": 14, "fünfzehn": 15,
-        "funfzehn": 15, "sechzehn": 16, "siebzehn": 17, "achtzehn": 18, "neunzehn": 19, "zwanzig": 20,
-    }
-    match = re.search(
-        r"\b(\d{1,2}|ein(?:e|en|s)?|zwei|drei|vier|fünf|funf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwolf|dreizehn|vierzehn|fünfzehn|funfzehn|sechzehn|siebzehn|achtzehn|neunzehn|zwanzig)\s+(?:(?:neue?|weitere|zusätzliche|zusaetzliche)\s+)?(?:lern)?karten\b",
-        message,
-        re.IGNORECASE,
-    )
-    if not match:
-        return None
-    token = match.group(1).casefold()
-    amount = int(token) if token.isdigit() else number_words[token]
-    return min(max(amount, 1), 20)
+    """Gewünschte Kartenzahl, höchstens MAX_ITEMS."""
+    amount = requested_amounts(message).totals.get("cards")
+    return None if amount is None else min(amount, MAX_ITEMS)
 
 
 VOCABULARY_PER_RESPONSE = 60
-CARD_ACTION_TYPES = {"create_deck_tree", "create_subdeck", "create_cards"}
 
 
 def valid_cards(cards: Any) -> list[dict[str, Any]]:
@@ -97,19 +83,11 @@ def drop_known_cards(cards: list[dict[str, Any]], known_questions: list[str]) ->
     return [card for card in cards if not is_known(str(card.get("question", "")))]
 
 
-def exact_cards(result: dict[str, Any], count: int) -> list[dict[str, Any]]:
-    """Exactly `count` valid cards from a card-generation result, or a 502 if the model fell short."""
-    cards = valid_cards(result.get("cards"))
-    if len(cards) < count:
-        raise HTTPException(status_code=502, detail="AI did not create all requested cards; please try again")
-    return cards[:count]
-
-
 def preview_reply(language: str, path: list[str], count: int) -> str:
     target = " › ".join(path)
     if language == "German":
-        return f"Vorschau für {target} mit {count} Karten."
-    return f"Preview for {target} with {count} cards."
+        return f"Vorschau für {target} mit {count} {'Karte' if count == 1 else 'Karten'}."
+    return f"Preview for {target} with {count} {'card' if count == 1 else 'cards'}."
 
 
 def no_action_reply(language: str) -> str:
@@ -119,29 +97,6 @@ def no_action_reply(language: str) -> str:
 
 
 CLAIMS_DONE = re.compile(r"\b(?:vorbereit|erstellt|angelegt|hinzugefügt|added|created|prepared|ready)\w*\b", re.IGNORECASE)
-
-
-def enforce_requested_card_count(plan: dict[str, Any], count: int) -> dict[str, Any]:
-    card_action_types = CARD_ACTION_TYPES
-    if not any(action.get("type") in card_action_types for action in plan.get("actions", [])):
-        # No card action at all: the model asked a clarifying question or planned something else.
-        return plan
-    remaining = count
-    for action in plan.get("actions", []):
-        if action.get("type") not in card_action_types:
-            continue
-        cards = action.get("cards") or []
-        if not isinstance(cards, list):
-            cards = []
-        action["cards"] = cards[:remaining]
-        remaining -= len(action["cards"])
-    if remaining > 0:
-        raise HTTPException(status_code=502, detail="AI did not create the requested number of cards; please try again")
-    plan["actions"] = [
-        action for action in plan.get("actions", [])
-        if action.get("type") not in {"create_cards"} or action.get("cards")
-    ]
-    return plan
 
 
 def detect_new_subdeck_request(message: str, decks: list[str]) -> dict[str, Any] | None:
@@ -170,6 +125,15 @@ def detect_new_subdeck_request(message: str, decks: list[str]) -> dict[str, Any]
     return {"parentDeck": matching_parents[0], "deckName": child, "cardCount": count}
 
 
+OTHER_TASKS = re.compile(r"\b(?:unterdecks|unterstapel|subdecks|\w*vokabeln?|vocab\w*|\w*begriffe?|glossar|\w*fach|ordner|folder|termin\w*|kalender\w*|calendar|trag\w*|klausur\s+(?:am|ein)|prüfung\s+am)\b", re.IGNORECASE)
+
+
+def only_cards_requested(message: str) -> bool:
+    """Feste Wege erzeugen nur Karten für ein Ziel. Sobald mehr verlangt ist, plant Eulio alles zusammen."""
+    counted = re.findall(r"\b\d{1,3}\s+(?:[a-zäöüß]+e[nrs]?\s+){0,3}(?:lern|kartei|flash)?-?(?:karten?|cards?)\b", message, re.IGNORECASE)
+    return not OTHER_TASKS.search(message) and len(counted) <= 1
+
+
 def detect_existing_deck_cards_request(message: str, decks: list[str]) -> dict[str, Any] | None:
     """Recognize explicit card creation requests aimed at a deck the app already has."""
     if not re.search(r"\b(?:erstelle|erstell|mache|mach|füge|fuege|generiere|create|add|make|generate)\b", message, re.IGNORECASE):
@@ -178,6 +142,9 @@ def detect_existing_deck_cards_request(message: str, decks: list[str]) -> dict[s
         return None
     # A subdeck that is being named is a new one; adding its cards to the parent would be wrong.
     if re.search(r"\b(?:unterdeck|subdeck)\b", message, re.IGNORECASE) and re.search(r"\b(?:mit\s+dem\s+namen|namens|named|called)\b", message, re.IGNORECASE):
+        return None
+    # „Erstelle in Bio das Unterdeck Zelle mit 5 Karten“ legt etwas an; „… in das Unterdeck Zelle“ füllt Vorhandenes.
+    if re.search(r"(?<!\bin )(?<!\binto )\b(?:das|ein|neues|the|a|new)\s+(?:neues\s+|new\s+)?(?:unterdeck|subdeck)\b", message, re.IGNORECASE):
         return None
     if not re.search(r"\b(?:karten|lern?karten|flashcards|cards)\b", message, re.IGNORECASE):
         return None
@@ -257,6 +224,36 @@ def detect_term_subject(message: str, subjects: list[str]) -> tuple[str, bool] |
     return (match.group(1), True) if match else None
 
 
+def _subdeck_names(action: dict[str, Any]) -> None:
+    """Das Modell füllt bei create_subdeck mal subdeckName statt deckName, mal „Bio › Zelle“. Gemeint ist immer dasselbe."""
+    parent, deck, sub = (str(action.get(field) or "").strip() for field in ("parentDeck", "deckName", "subdeckName"))
+    if sub:
+        parent, deck = parent or deck, sub
+    parts = [part for part in re.split(r"\s*[›>/]\s*", deck) if part]
+    if len(parts) > 1 and (not parent or parts[-2].casefold() == re.split(r"\s*[›>/]\s*", parent)[-1].casefold()):
+        parent, deck = parent or parts[-2], parts[-1]
+    action.pop("subdeckName", None)
+    action["parentDeck"], action["deckName"] = parent, deck
+
+
+MAX_ACTIONS = 12
+
+
+def fill_missing_parents(plan: dict[str, Any], message: str, decks: list[str]) -> dict[str, Any]:
+    """Nennt das Modell kein Oberdeck, die Nachricht aber genau ein vorhandenes, ist dieses gemeint. Vor `sanitize_agent_plan` aufrufen."""
+    actions = plan.get("actions")
+    for action in actions if isinstance(actions, list) else []:
+        if not isinstance(action, dict) or action.get("type") != "create_subdeck":
+            continue
+        _subdeck_names(action)
+        if not action["parentDeck"]:
+            own = action["deckName"].casefold()
+            named = [name for name in decks if name.strip().casefold() != own and re.search(r"(?<!\w)" + re.escape(name.strip()) + r"(?!\w)", message, re.IGNORECASE)]
+            if len(named) == 1:
+                action["parentDeck"] = named[0].strip()
+    return plan
+
+
 def sanitize_agent_plan(plan: dict[str, Any]) -> dict[str, Any]:
     actions = plan.get("actions", [])
     if not isinstance(actions, list):
@@ -267,6 +264,8 @@ def sanitize_agent_plan(plan: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(action, dict):
             continue
         kind = action.get("type")
+        if kind == "create_subdeck":
+            _subdeck_names(action)
         if kind == "create_deck_tree" and (not str(action.get("deckName", "")).strip() or not str(action.get("subdeckName", "")).strip()):
             continue
         if kind == "create_subdeck" and (not str(action.get("deckName", "")).strip() or not str(action.get("parentDeck", "")).strip()):
@@ -306,7 +305,7 @@ def sanitize_agent_plan(plan: dict[str, Any]) -> dict[str, Any]:
             continue
         seen.add(signature)
         kept.append(action)
-        if len(kept) >= 6:
+        if len(kept) >= MAX_ACTIONS:
             break
     plan["actions"] = kept
     return plan
@@ -350,4 +349,74 @@ def canonical_folder_names(plan: dict[str, Any], folders: list[str]) -> dict[str
         if match:
             action["folderName"] = match
             action["type"] = "add_vocabulary"
+        else:
+            # Ergänzen geht nur in einen vorhandenen Ordner; die App hat den Vorschlag sonst stumm übersprungen.
+            action["type"] = "create_vocabulary_folder"
+    return plan
+
+
+_NAMED_SUBDECKS = re.compile(
+    r"\b(?:unterdecks|unterstapel|subdecks)\b\s*:?\s*(?:namens\s+|named\s+|called\s+)?(.+?)"
+    r"(?=\s+(?:an|anlegen|erstellen|hinzu|mit|with|je|jeweils|each|und\s+(?:je|jeweils|trag\w*|dazu)|and\s+(?:add|put))\b|\s*[,;]\s*(?:je|jeweils|mit|with|each|dazu)\b|[.!?;]|$)", re.IGNORECASE)
+
+
+def named_subdecks(message: str) -> list[str]:
+    """„mit den Unterdecks Flüsse, Seen und Berge“ → die drei Namen. Im Zweifel leer."""
+    match = _NAMED_SUBDECKS.search(message)
+    names = [name.strip(" \"'„“”»«") for name in re.split(r"\s*,\s*(?:und\s+|and\s+)?|\s+(?:und|and)\s+", match.group(1))] if match else []
+    usable = all(name and len(name.split()) <= 3 and not re.search(r"\d", name) and name[0].isupper() for name in names)
+    return names if len(names) > 1 and usable else []
+
+
+def add_missing_subdecks(plan: dict[str, Any], message: str, decks: list[str]) -> dict[str, Any]:
+    """Nennt der Lernende mehrere Unterdecks und das Modell liefert nicht alle, kommt das fehlende leer dazu; die Karten werden danach nachgefragt."""
+    names = named_subdecks(message)
+    made = [action for action in plan["actions"] if action.get("type") in ("create_deck_tree", "create_subdeck")]
+    present = {str(action.get("subdeckName") if action["type"] == "create_deck_tree" else action.get("deckName", "")).strip().casefold() for action in made}
+    # Nur ergänzen, wenn mindestens ein genannter Name wiedererkannt wurde: Sonst wurde der Satz falsch gelesen.
+    if not present & {name.casefold() for name in names}:
+        return plan
+    known = {re.split(r"\s*[›>/]\s*", str(deck).strip())[-1].casefold() for deck in decks}
+    present |= known | {str(action.get("deckName", "")).strip().casefold() for action in plan["actions"]}
+    sample = made[-1]
+    for name in names:
+        if name.casefold() not in present:
+            print(f"[TutorAgent][plan] subdeck {name[:40]!r} was left out, adding it", flush=True)
+            target = {"type": "create_deck_tree", "deckName": sample["deckName"], "subdeckName": name} if sample["type"] == "create_deck_tree" else {"type": "create_subdeck", "parentDeck": sample.get("parentDeck", ""), "deckName": name}
+            plan["actions"].insert(plan["actions"].index(sample) + 1, {**target, "cards": []})
+            sample = plan["actions"][plan["actions"].index(sample) + 1]
+            present.add(name.casefold())
+    return plan
+
+
+def ensure_targets_exist(plan: dict[str, Any], decks: list[str], subjects: list[str]) -> dict[str, Any]:
+    """Karten für ein Deck, das es noch nicht gibt, bekommen dieses Deck dazu; bei Fächern stimmt danach „neu“ oder „vorhanden“."""
+    known = {str(name).strip().casefold() for name in decks}
+    known |= {str(action.get("deckName", "")).strip().casefold() for action in plan["actions"] if action.get("type") in ("create_deck", "create_subdeck")}
+    known |= {str(action.get("subdeckName", "")).strip().casefold() for action in plan["actions"] if action.get("type") == "create_deck_tree"}
+    known |= {str(action.get("deckName", "")).strip().casefold() for action in plan["actions"] if action.get("type") == "create_deck_tree"}
+    names = {re.sub(r"\s*\(\d+\)\s*$", "", str(subject)).strip().casefold(): re.sub(r"\s*\(\d+\)\s*$", "", str(subject)).strip() for subject in subjects}
+    actions: list[dict[str, Any]] = []
+    for action in plan["actions"]:
+        if action.get("type") == "create_cards":
+            # „Mathe › Dreiecke“ oder „Mathe/Dreiecke“: Die App sucht nach dem letzten Namen.
+            name = re.split(r"\s*[›>/]\s*", str(action.get("deckName", "")).strip())[-1].casefold()
+            full = str(action.get("deckName", "")).strip().casefold()
+            if name not in known and full not in known:
+                path = [part for part in re.split(r"\s*[›>/]\s*", str(action.get("deckName", "")).strip()) if part]
+                parent = str(action.get("parentDeck", "")).strip() or (path[-2] if len(path) > 1 else "")
+                if parent and parent.casefold() in known:
+                    action.update(type="create_subdeck", parentDeck=parent, deckName=path[-1])
+                    known.add(name)
+                else:
+                    actions.append({"type": "create_deck", "deckName": str(action["deckName"]).strip()})
+                    action.pop("parentDeck", None)
+                known.add(full)
+        elif action.get("type") in ("create_term_subject", "add_terms"):
+            existing = names.get(str(action.get("subjectName", "")).strip().casefold())
+            if existing:
+                action["subjectName"] = existing
+            action["type"] = "add_terms" if existing and action.get("termEntries") else "create_term_subject"
+        actions.append(action)
+    plan["actions"] = actions
     return plan

@@ -54,6 +54,26 @@ def wrong_language(options: list[str], right: str, context: str, items: list[dic
     return any(_words(option) & (own - practised) for option in options)
 
 
+def _bare(text: str) -> str:
+    """For comparing formulas and words: without LaTeX marks, spaces and case."""
+    return re.sub(r"\\text|[\s${}\\]", "", text.casefold()).strip(".!?;:")
+
+
+def gives_away(shown: str, right: str, options: list[str]) -> bool:
+    """Is the right answer readable in the question itself (and none of the wrong ones)?"""
+    if not shown.strip():
+        return False
+    if _bare(shown) == _bare(right):
+        return True
+    def inside(option: str) -> bool:
+        key = _key(option)
+        # Formeln ohne LaTeX-Zeichen vergleichen: „$x^{2} + 1$“ verrät „x^2+1“ auch mitten im Satz.
+        if len(_bare(option)) >= 4 and re.search(r"[=^_²³±√+]", option) and _bare(option) in _bare(shown):
+            return True
+        return len(key) >= 4 and re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", _key(shown)) is not None
+    return inside(right) and not any(inside(option) for option in options if option != right)
+
+
 def clean(raw: Any, count: int, item_count: int, rng: Optional[random.Random] = None,
           vocabulary: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
     """Keep only well-formed questions and shuffle their options, so the right answer is not always in the same place.
@@ -86,6 +106,12 @@ def clean(raw: Any, count: int, item_count: int, rng: Optional[random.Random] = 
         focus = str(entry.get("focus", "")).strip()[:400]
         instruction = str(entry.get("instruction", "")).strip()[:200] or question
         context = str(entry.get("context", "")).strip()[:300]
+        if kind != "gap" and gives_away(focus, right, options) and not gives_away(question, right, options) and not gives_away(instruction, right, options):
+            # Die KI hat die Lösung in die Karte geschrieben, die Frage selbst ist aber vollständig: nur die Karte leeren.
+            focus = ""
+        if kind != "gap" and not focus and _key(question) != _key(instruction) and not gives_away(question, right, options):
+            # „Welche Signalwörter passen?“ ohne Zeitform ist nicht lösbar: Ohne Karte in der Mitte gilt die ganze Frage.
+            instruction = question[:300]
         if kind == "gap" and "___" not in focus:
             # Lücke ohne Lückensatz: als normale Frage zeigen, sonst sähe man eine Lücke ohne Satz.
             kind = "fact" if "___" not in question else "gap"
@@ -93,6 +119,11 @@ def clean(raw: Any, count: int, item_count: int, rng: Optional[random.Random] = 
                 focus = question[:400]
         if kind == "gap" and vocabulary is not None and wrong_language(options, right, context, vocabulary):
             continue
+        # Die Lösung steht schon in der Frage: weglassen. Im Hinweis reicht es, ihn zu leeren.
+        if gives_away(focus, right, options) or (kind != "gap" and gives_away(instruction, right, options)):
+            continue
+        if kind != "gap" and gives_away(context, right, options):
+            context = ""
         result.append({
             "kind": kind if kind in KINDS else "fact",
             "instruction": instruction,

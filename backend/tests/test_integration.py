@@ -252,6 +252,11 @@ def test_quiz_is_written_from_the_learners_items_and_checked(client, monkeypatch
 
     monkeypatch.setattr(ai_client, "call_gemini", lambda parts, schema: (gemini_reply({"questions": []}), "primary-flash-lite"))
     assert client.post("/api/v1/quiz", json=body, headers=headers).status_code == 502
+
+    # Abgeschnittene Antwort: einmal still neu fragen statt eines Fehlers.
+    replies = [({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "{"}]}}]}, "primary-flash-lite")]
+    monkeypatch.setattr(ai_client, "call_gemini", lambda parts, schema: replies.pop() if replies else write_quiz(parts, schema))
+    assert client.post("/api/v1/quiz", json=body, headers=headers).status_code == 200 and not replies
     monkeypatch.setattr(ai_client, "call_gemini", write_quiz)
     assert client.post("/api/v1/quiz", json={**body, "items": items[:2]}, headers=headers).status_code == 422
     assert client.post("/api/v1/quiz", json={**body, "source": "pdf"}, headers=headers).status_code == 422
@@ -768,6 +773,14 @@ def test_voice_talk_reserves_time_and_returns_what_was_not_used(client, database
     # A second report must not hand back more time.
     assert client.post(end, json={"seconds": 0}, headers=headers).json()["remainingSeconds"] == 480
     assert client.post("/api/v1/voice/talks", json=TALK, headers=headers).json()["seconds"] == 480
+
+
+@pytest.mark.parametrize("voice", ["Leda", "Charon"])
+def test_voice_talk_uses_the_chosen_voice(client, live, voice):
+    headers = sign_in(client, f"voice-{voice}", ip="10.11.0.7")
+    assert client.post("/api/v1/voice/talks", json={**TALK, "voice": voice}, headers=headers).status_code == 200
+    assert live[0][0]["generationConfig"]["speechConfig"]["voiceConfig"] == {"prebuiltVoiceConfig": {"voiceName": voice}}
+    assert client.post("/api/v1/voice/talks", json={**TALK, "voice": "Somebody"}, headers=headers).status_code == 422
 
 
 def test_voice_talk_belongs_to_its_account_and_is_closed_to_others(client, live, monkeypatch):

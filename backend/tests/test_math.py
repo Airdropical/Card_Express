@@ -44,3 +44,18 @@ def test_math_prompts_carry_level_difficulty_and_weaknesses():
     assert "Abitur" in task and "Difficulty 4" in task and "Kettenregel" in task and "f(x)=x²" in task and "LaTeX" in task
     check = ai_prompts.math_check("middle", "Prozent", "20 % von 50?", "50 · 0,2", "10", "1. 50 · 0,2 = 10", "10", "German")
     assert "Accept every correct method" in check and "firstErrorStep" in check and "50 · 0,2 = 10" in check
+
+
+def test_broken_latex_is_recognised():
+    from ai_client import has_broken_latex, parse_gemini_output
+    for text in ("x = 2 herefore y", r"\bar{\text{s}}\text{qrt}{4}", "oot{3}", r"\frac{1}{2", ["ok", {"formula": "qrt{2}"}]):
+        assert has_broken_latex(text), text
+    for text in (r"\therefore x = \sqrt{4} \cdot \frac{1}{2}", r"3 \times 4 \rightarrow \text{Wurzel}", "Zeichne das Trapez.", r"a \neq b"):
+        assert not has_broken_latex(text), text
+    raw = '{"formula": "x = 2 \\therefore y \\neq 0"}'
+    assert parse_gemini_output({"candidates": [{"content": {"parts": [{"text": raw}]}}]})["formula"] == r"x = 2 \therefore y \neq 0"
+
+
+def test_variation_changes_numbers_and_shape():
+    assert len({math_skill.variation() for _ in range(30)}) > 15
+    assert "Variation: make it" in ai_prompts.math_task("middle", "Brüche", 1, "German", "", "", math_skill.variation())

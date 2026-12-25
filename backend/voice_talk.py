@@ -54,7 +54,8 @@ class VoiceTalkRequest(BaseModel):
     language: str = Field(default="German", max_length=40)
     sourceLanguage: str = Field(default="", max_length=40)
     targetLanguage: str = Field(default="", max_length=40)
-    voice: Literal["Achernar", "Leda", "Achird"] = "Leda"
+    # The app offers Leda (female) and Charon (male); the others are sent by older versions.
+    voice: Literal["Achernar", "Leda", "Achird", "Charon"] = "Leda"
     items: list[VoiceItem] = Field(min_length=1, max_length=150)
 
 
