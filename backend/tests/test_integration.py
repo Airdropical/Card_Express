@@ -764,7 +764,9 @@ def test_voice_talk_reserves_time_and_returns_what_was_not_used(client, database
     talk = started.json()
     assert talk["token"] == "auth_tokens/one" and talk["seconds"] == 600 and "secret-key" not in started.text
     instructions = live[0][0]["systemInstruction"]["parts"][0]["text"]
-    assert "Hund = dog" in instructions and "Eulio" in instructions
+    assert "Hund = dog" in instructions
+    # Spelled the way it sounds, because the voices mispronounce "Eulio".
+    assert "Äuljo" in instructions and "Eulio" not in instructions
     # The running conversation holds the whole time, so a second one cannot start.
     assert client.post("/api/v1/voice/talks", json=TALK, headers=headers).status_code == 429
     end = f"/api/v1/voice/talks/{talk['id']}/end"
@@ -781,6 +783,18 @@ def test_voice_talk_uses_the_chosen_voice(client, live, voice):
     assert client.post("/api/v1/voice/talks", json={**TALK, "voice": voice}, headers=headers).status_code == 200
     assert live[0][0]["generationConfig"]["speechConfig"]["voiceConfig"] == {"prebuiltVoiceConfig": {"voiceName": voice}}
     assert client.post("/api/v1/voice/talks", json={**TALK, "voice": "Somebody"}, headers=headers).status_code == 422
+
+
+@pytest.mark.parametrize("source, mode, judged", [
+    ("terms", "quiz", True), ("terms", "conversation", True), ("terms", "explain", True), ("vocabulary", "quiz", True), ("vocabulary", "conversation", False),
+])
+def test_voice_talk_compares_answers_with_the_stored_entry(source, mode, judged):
+    import ai_prompts
+
+    instructions = ai_prompts.voice_talk(source, mode, "", "German", "Deutsch", "Englisch", [("Hund", "dog")])
+    # A free conversation has no stored answer to compare with.
+    assert ("JUDGING ANSWERS" in instructions) is judged
+    assert ("For vocabulary, compare the word itself" in instructions) is (source == "vocabulary" and judged)
 
 
 def test_voice_talk_belongs_to_its_account_and_is_closed_to_others(client, live, monkeypatch):

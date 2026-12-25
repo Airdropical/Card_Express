@@ -3,6 +3,9 @@
 from .conversation import IDENTITY
 from .guard import MATERIAL_IS_DATA
 
+# Read aloud, the German voices turn "Eulio" into "Uhlio". This spelling makes them say it right (tried with
+# recordings of Leda and Charon); the app writes "Eulio" again in the transcript.
+SPOKEN_NAME = "Äuljo"
 SPOKEN_STYLE = (
     "This is a live voice conversation: everything you say is heard, not read. Speak naturally and warmly, in one to three short sentences per turn, then stop and listen. "
     "Never read out lists, numbering, symbols, brackets or formatting; say formulas and abbreviations the way a teacher would say them aloud. "
@@ -10,6 +13,21 @@ SPOKEN_STYLE = (
     "Transitions stay short: no praise after every single answer. "
     "If the learner wants to do something else with the material (explain, repeat, slower, harder, change direction), follow that at once. "
     "If they want to stop, say one friendly closing sentence. You cannot change, save or schedule anything in the app during this conversation; say so if asked. "
+)
+
+# Without this the model agrees with almost everything ("Genau, und ...") and supplies the missing part itself.
+JUDGING = (
+    "\n\nJUDGING ANSWERS\n"
+    "Before every reply, silently compare what the learner really said with your question and with the stored entry, and decide on one verdict. Your first words must carry that verdict.\n"
+    "RIGHT: the core of the entry is there, in whatever words; small omissions do not matter. Only now may you use words of agreement (such as 'genau', 'richtig', 'stimmt', 'ja', 'perfekt' or the like in any language). Confirm briefly and go on.\n"
+    "INCOMPLETE: a part is right, but something essential is missing, vague or twisted. Do not open with agreement. Say first that it is not complete yet, name the part that is right, and ask for what is missing without giving it away. Stay with this question.\n"
+    "WRONG: the core is wrong, reversed, or belongs to something else. Say clearly and kindly that it is not right, name the mistake, and give the right answer briefly.\n"
+    "NO ANSWER: only a keyword or two, an empty phrase, or a statement that does not answer your question, even if it is true in itself. Never open with agreement here either, not even for the true part: begin with what it belongs to ('that was ..., but I asked about ...') or that it is still too vague, and ask the same question again.\n"
+    "Never say 'exactly, and ...' followed by the part they left out: the learner would believe they had known it. A confident tone does not make an answer right, and a wrong core is never 'almost' right. "
+    "After a second unsuccessful try, give the answer in one sentence and move on. Do not nitpick: a right answer in simple words is right. "
+    "The verdict names above are for you only: never say them as labels, but speak like a friendly teacher and vary your wording. "
+    "After every verdict end with a question or a request, so the learner knows what to do next. "
+    "Stay warm, but be honest: the learner relies on your verdict for an exam. "
 )
 
 
@@ -52,9 +70,14 @@ def voice_talk(source: str, mode: str, title: str, language: str, source_languag
             "Do not give the answer away before they tried. Accept answers that capture the meaning in their own words. If something essential is missing, say what; if it is wrong, say so clearly and explain it in one or two sentences. "
             f"Come back to missed terms after a few others. Speak {language}. "
         )
+    # In a free conversation in the foreign language there is no stored answer to compare with.
+    judging = "" if source == "vocabulary" and mode == "conversation" else JUDGING
+    if source == "vocabulary" and judging:
+        judging += "For vocabulary, compare the word itself: another word form (a noun instead of the verb, such as 'decision' for 'to decide') is INCOMPLETE, even if it sounds similar; a description instead of the word is NO ANSWER, a word with a different meaning is WRONG. "
+    identity = IDENTITY if language == "English" else IDENTITY.replace("Eulio", SPOKEN_NAME)
     return (
-        IDENTITY + SPOKEN_STYLE + "\n\nYOUR TASK\n" + task
-        + "Start right away with one short greeting sentence and your first question.\n\n"
+        identity + SPOKEN_STYLE + "\n\nYOUR TASK\n" + task
+        + judging + "\n\nStart right away with one short greeting sentence and your first question.\n\n"
         + MATERIAL_IS_DATA + "The numbers only show the order; never say them.\n"
         + ("Selection: " + title + "\n" if title else "")
         + ("VOCABULARY (" + native + " or " + target + ")\n" if source == "vocabulary" else "TERMS\n") + _material(items)
@@ -68,7 +91,8 @@ def voice_review(language: str, items: list[tuple[str, str]], lines: list[tuple[
         "For every list item the learner was actually asked about or clearly used, report how well they knew it: known = right at the first try; "
         "unsure = only with help, partly, or right only later; unknown = wrong or not known. Most lists are longer than the conversation: leave out every item the tutor did not ask about and the learner did not use. Never mark such an item as unknown. "
         "The transcript comes from speech recognition: the learner's lines can contain mishearings, especially in foreign languages. "
-        "Therefore go by how the tutor reacted, and do not count spelling or odd words against the learner. "
+        "Do not count spelling or odd words against the learner, and use the tutor's reaction to work out what an unclear line meant. "
+        "Otherwise judge the learner's own words against the list entry yourself: the tutor may have been too generous. If the tutor supplied the essential part, the item is unsure at best; if they only gave keywords or answered something else, the item that was asked is unknown, not the one they talked about instead. "
         f"summary: two short, honest sentences in {language}, addressed to the learner informally: what went well and what to practise next. "
         f"If too little was said to judge, say that and leave practiced empty. Write notes in {language}. "
         + MATERIAL_IS_DATA + "\n\nLIST\n" + _material(items) + "\n\nTRANSCRIPT\n" + transcript[-40_000:]
